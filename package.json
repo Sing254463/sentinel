@@ -34,7 +34,7 @@
       "public/**",
       "desktop/**",
       "scripts/simulate.js",
-      "config.json",
+      "config.example.json",
       "package.json",
       "agent/**"
     ],

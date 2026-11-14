@@ -86,10 +86,12 @@ export function updateConfig(keyPath, value) {
 
 function load() {
   const file = CONFIG_FILE;
-  // ครั้งแรกที่รันในโฟลเดอร์ข้อมูลใหม่: คัดลอก config ตั้งต้นมาให้แก้ไขได้
-  if (!fs.existsSync(file) && HOME !== ROOT && fs.existsSync(path.join(ROOT, 'config.json'))) {
-    fs.mkdirSync(HOME, { recursive: true });
-    fs.writeFileSync(file, fs.readFileSync(path.join(ROOT, 'config.json')));
+  // ครั้งแรกที่รัน: คัดลอก config.example.json (อยู่ใน git, ไม่มีความลับ) มาเป็น config.json
+  // (config.json อยู่ใน .gitignore เพราะจะมี API key / token จริง)
+  const example = path.join(ROOT, 'config.example.json');
+  if (!fs.existsSync(file) && fs.existsSync(example)) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, fs.readFileSync(example));
   }
   let user = {};
   if (fs.existsSync(file)) {

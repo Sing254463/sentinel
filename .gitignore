@@ -4,3 +4,6 @@ data/
 *.db-shm
 *.db-wal
 dist/
+
+# ไฟล์ตั้งค่าจริง (มี API key / token) — ใช้ config.example.json เป็นแม่แบบ
+config.json
