@@ -1,5 +1,6 @@
 // รายงานผลตรวจความปลอดภัยเว็บ แบบพร้อมพิมพ์ (A4) / บันทึกเป็น PDF จากเบราว์เซอร์
 import { KB } from './scans.js';
+import { DEFENSE } from './defense.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const SEV_TH = { high: 'สูง', medium: 'กลาง', low: 'ต่ำ', info: 'ข้อมูล', pass: 'ผ่าน' };
@@ -19,6 +20,7 @@ function finding(f, i) {
       : f.fix
         ? `<h4>วิธีแก้ (จาก ZAP)</h4><p>${esc(f.fix)}</p>`
         : '';
+  const refs = f.refs || kb?.refs || (f.attack && DEFENSE[f.attack]?.refs) || [];
   return `<section class="f">
     <h3><span class="n">${i}</span><span class="sev ${esc(f.severity)}">${esc(SEV_TH[f.severity] || f.severity)}</span> ${esc(f.title)}</h3>
     ${f.zapName && f.zapName !== f.title ? `<p class="muted">ZAP: ${esc(f.zapName)}</p>` : ''}
@@ -26,6 +28,7 @@ function finding(f, i) {
     ${why ? `<h4>ความเสี่ยง</h4><p>${esc(why)}</p>` : ''}
     ${f.urls?.length ? `<h4>พบที่</h4><ul class="mono">${f.urls.map((u) => `<li>${esc(u)}</li>`).join('')}${f.count > f.urls.length ? `<li>…และอีก ${f.count - f.urls.length} จุด</li>` : ''}</ul>` : ''}
     ${fixes}
+    ${refs.length ? `<h4>อ้างอิง</h4><ul class="refs">${refs.map((r) => `<li><a href="${esc(r)}">${esc(r)}</a></li>`).join('')}</ul>` : ''}
   </section>`;
 }
 
@@ -84,6 +87,8 @@ export function renderScanReport(s) {
   pre { margin: 2px 0 0; padding: 8px 10px; background: var(--soft); border-radius: 6px; font: 11.5px/1.45 Consolas, "Cascadia Mono", monospace; white-space: pre-wrap; word-break: break-all; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .mono { font-family: Consolas, "Cascadia Mono", monospace; font-size: 12px; word-break: break-all; }
   .muted { color: var(--ink2); }
+  .refs { font-size: 11px; word-break: break-all; }
+  .refs a { color: #2a78d6; }
   .passes li::marker { content: '✓  '; color: var(--pass); }
   .sign { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 40px; break-inside: avoid; }
   .sign div { border-top: 1px solid var(--ink); padding-top: 4px; text-align: center; color: var(--ink2); font-size: 12px; }

@@ -176,6 +176,7 @@ export async function stopSession() {
             detail: `${g.crashed.length} จาก ${g.list.length} ครั้ง — มีโอกาสเป็นช่องโหว่จริง ควรตรวจโค้ดหน้านี้`,
             why: d?.what || '',
             defend: d?.defend || null,
+            refs: d?.refs || null,
             urls: [...new Set(g.crashed.map((a) => `${a.method} ${a.path} → ${a.status}`))].slice(0, 20),
             count: g.crashed.length,
           }
@@ -187,6 +188,7 @@ export async function stopSession() {
             detail: `ระดับสูงสุด: ${{ critical: 'วิกฤต', high: 'สูง', medium: 'กลาง', low: 'ต่ำ' }[worst]} · ดูรายละเอียดในประวัติการโจมตี`,
             why: 'Sentinel จับได้ว่ามีข้อมูลรูปแบบการโจมตีเข้ามา และเว็บไม่ได้ตอบ error — ยังไม่ได้แปลว่าปลอดภัย 100% ควรดูว่าข้อมูลนั้นแสดงผล/ถูกใช้อย่างไร',
             defend: d?.defend || null,
+            refs: d?.refs || null,
             urls: [...new Set(g.list.map((a) => `${a.method} ${a.path} → ${a.status ?? '-'}`))].slice(0, 20),
             count: g.list.length,
           },

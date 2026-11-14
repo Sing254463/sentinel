@@ -184,8 +184,36 @@ export const KB = {
   info: { title: '', why: 'ข้อมูลประกอบ ไม่ต้องแก้', nextjs: '', iis: '' },
 };
 
+// แหล่งอ้างอิงของแต่ละข้อ (OWASP / MDN / เอกสารทางการ) — แสดงในผลตรวจและรายงาน
+const OWASP_CS = 'https://cheatsheetseries.owasp.org/cheatsheets/';
+const MDN_H = 'https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/';
+const REFS = {
+  https: [OWASP_CS + 'Transport_Layer_Security_Cheat_Sheet.html'],
+  cert: [OWASP_CS + 'Transport_Layer_Security_Cheat_Sheet.html'],
+  hsts: [OWASP_CS + 'HTTP_Strict_Transport_Security_Cheat_Sheet.html', MDN_H + 'Strict-Transport-Security'],
+  csp: [OWASP_CS + 'Content_Security_Policy_Cheat_Sheet.html', MDN_H + 'Content-Security-Policy'],
+  'csp-weak': [OWASP_CS + 'Content_Security_Policy_Cheat_Sheet.html'],
+  clickjacking: [OWASP_CS + 'Clickjacking_Defense_Cheat_Sheet.html', MDN_H + 'X-Frame-Options'],
+  nosniff: [MDN_H + 'X-Content-Type-Options', 'https://owasp.org/www-project-secure-headers/'],
+  referrer: [MDN_H + 'Referrer-Policy', 'https://owasp.org/www-project-secure-headers/'],
+  permissions: [MDN_H + 'Permissions-Policy', 'https://owasp.org/www-project-secure-headers/'],
+  'powered-by': ['https://owasp.org/www-project-secure-headers/', OWASP_CS + 'HTTP_Headers_Cheat_Sheet.html'],
+  'server-version': ['https://owasp.org/www-project-secure-headers/', OWASP_CS + 'HTTP_Headers_Cheat_Sheet.html'],
+  'cookie-httponly': [OWASP_CS + 'Session_Management_Cheat_Sheet.html', MDN_H + 'Set-Cookie'],
+  'cookie-secure': [OWASP_CS + 'Session_Management_Cheat_Sheet.html', MDN_H + 'Set-Cookie'],
+  'cookie-samesite': [OWASP_CS + 'Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html', MDN_H + 'Set-Cookie'],
+  cors: ['https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS', OWASP_CS + 'HTTP_Headers_Cheat_Sheet.html'],
+  'error-page': [OWASP_CS + 'Error_Handling_Cheat_Sheet.html'],
+  'server-error': [OWASP_CS + 'Error_Handling_Cheat_Sheet.html', OWASP_CS + 'Input_Validation_Cheat_Sheet.html'],
+  'dir-listing': ['https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/04-Review_Old_Backup_and_Unreferenced_Files_for_Sensitive_Information'],
+  'dev-mode': ['https://nextjs.org/docs/app/guides/production-checklist'],
+  csrf: [OWASP_CS + 'Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html'],
+  cache: [OWASP_CS + 'Session_Management_Cheat_Sheet.html'],
+};
+for (const [id, refs] of Object.entries(REFS)) if (KB[id]) KB[id].refs = refs;
+
 // ช่องโหว่จริงจากการทดสอบของ ZAP → ใช้คำแนะนำจาก defense.js
-const ATTACK_KB = { sqli: 'sqli', xss: 'xss', path_traversal: 'path_traversal', cmd_injection: 'cmd_injection', ssrf: 'ssrf' };
+const ATTACK_KB = { sqli: 'sqli', xss: 'xss', path_traversal: 'path_traversal', cmd_injection: 'cmd_injection', ssrf: 'ssrf', xxe: 'xxe', nosqli: 'nosqli', crlf: 'crlf', open_redirect: 'open_redirect', deserialization: 'deserialization' };
 
 /* ---------- การตรวจแบบเปิดหน้าเว็บปกติ ---------- */
 const UA = 'Sentinel-SecurityCheck/1.0 (passive header check)';
@@ -371,6 +399,7 @@ const ZAP_MAP = {
   40012: 'xss', 40014: 'xss', 40016: 'xss', 40017: 'xss', 40026: 'xss',
   40018: 'sqli', 40019: 'sqli', 40020: 'sqli', 40021: 'sqli', 40022: 'sqli', 40024: 'sqli', 40027: 'sqli', 90018: 'sqli',
   6: 'path_traversal', 90020: 'cmd_injection', 40046: 'ssrf',
+  90023: 'xxe', 40033: 'nosqli', 40003: 'crlf', 20019: 'open_redirect', 90002: 'deserialization',
 };
 const RISK = ['info', 'low', 'medium', 'high'];
 
@@ -402,6 +431,7 @@ function zapAlert({ pluginId, risk, name, desc, solution, urls, count, cwe }) {
     // ไม่รู้จัก → ใช้คำอธิบายภาษาอังกฤษของ ZAP
     why: d ? d.what : kb ? kb.why : strip(desc).slice(0, 600),
     defend: d ? d.defend : null,
+    refs: d ? d.refs : null,
     fix: d ? null : kb ? null : strip(solution).slice(0, 600),
   };
 }

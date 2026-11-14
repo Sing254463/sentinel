@@ -432,6 +432,12 @@ function renderScanHistory(rows) {
       .join('')}</tbody></table></div>`;
 }
 
+function refLinks(f) {
+  const refs = f.refs || scanState.kb[f.id]?.refs || (f.attack && state.defense[f.attack]?.refs) || [];
+  if (!refs.length) return '';
+  return `<div><b>อ้างอิง</b><ul class="refs">${refs.map((r) => `<li><a href="${esc(r)}" target="_blank" rel="noopener">${esc(r.replace(/^https?:\/\//, ''))}</a></li>`).join('')}</ul></div>`;
+}
+
 function fixBlock(id, f) {
   const kb = scanState.kb[id];
   if (f.defend?.length) return `<div><b>วิธีป้องกัน</b><ul>${f.defend.map((d) => `<li>${esc(d)}</li>`).join('')}</ul></div>`;
@@ -480,6 +486,7 @@ function renderScan(s) {
             ${kbWhy(f) ? `<div><b>ทำไมต้องสนใจ</b><div>${esc(kbWhy(f))}</div></div>` : ''}
             ${f.urls?.length ? `<div><b>พบที่</b><ul class="mono">${f.urls.map((u) => `<li>${esc(u)}</li>`).join('')}${f.count > f.urls.length ? `<li>…อีก ${f.count - f.urls.length} จุด</li>` : ''}</ul></div>` : ''}
             ${fixBlock(f.id, f)}
+            ${refLinks(f)}
           </div></details>`,
           )
           .join('') || '<div class="hint">ไม่พบปัญหา 🎉</div>'

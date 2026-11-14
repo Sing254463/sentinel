@@ -40,13 +40,40 @@ export const RULES = [
   { id: 'ssrf-internal', type: 'ssrf', severity: 'high', re: /(?:https?|gopher|dict|ftp):\/\/(?:127\.\d+\.\d+\.\d+|localhost|0\.0\.0\.0|169\.254\.169\.254|\[::1?\]|metadata\.google\.internal|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+)/i, targets: ['url', 'body'] },
   { id: 'ssrf-file', type: 'ssrf', severity: 'high', re: /\bfile:\/\/\//i, targets: ['url', 'body'] },
 
+  // ---- Next.js / React (การโจมตีที่ระบาดปี 2025) ----
+  // CVE-2025-29927: ใส่ header ภายในของ Next.js มาเองเพื่อข้าม middleware (เช่น ข้ามหน้าล็อกอิน) — ผู้ใช้จริงไม่มีวันส่ง header นี้
+  { id: 'next-mw-bypass', type: 'nextjs_bypass', severity: 'critical', re: /^x-middleware-subrequest\s*:/im, targets: ['headers'] },
+  // Prototype pollution / ช่องโหว่ deserialization ของ React Server Components (React2Shell, CVE-2025-55182)
+  { id: 'proto-pollution', type: 'deserialization', severity: 'high', re: /__proto__|\bconstructor\s*(?:\.|\[\s*["']?|:)\s*["']?prototype\b|:constructor:constructor\b/i, targets: ['url', 'body'] },
+
+  // ---- Deserialization ของ .NET / Java (เว็บ ASP.NET รุ่นเก่าโดนบ่อย) ----
+  { id: 'deser-gadget', type: 'deserialization', severity: 'critical', re: /\bAAEAAAD\/{5}|\brO0AB[A-Za-z0-9+/]{4}|ObjectDataProvider|TypeConfuseDelegate|ActivitySurrogateSelector|TextFormattingRunProperties|System\.Diagnostics\.Process\b|"\$type"\s*:\s*"System\.(?:Windows|Diagnostics|Management|Configuration\.Install)/, targets: ['url', 'body', 'cookie'] },
+
+  // ---- Injection รูปแบบอื่น ----
+  { id: 'xxe', type: 'xxe', severity: 'high', re: /<!ENTITY\s+[^>]*\b(?:SYSTEM|PUBLIC)\b|<!DOCTYPE\s+[^>]*\[\s*<!ENTITY/i, targets: ['url', 'body'] },
+  { id: 'nosqli', type: 'nosqli', severity: 'high', re: /\[\$(?:ne|gt|gte|lt|lte|nin|regex|where|exists|expr)\]|"\$(?:ne|gt|gte|lt|lte|nin|regex|where|expr)"\s*:/i, targets: ['url', 'body', 'cookie'] },
+  { id: 'crlf', type: 'crlf', severity: 'high', re: /[\r\n]\s*(?:set-cookie|location|content-type|content-length|x-xss-protection)\s*:/i, targets: ['url'] },
+  { id: 'open-redirect', type: 'open_redirect', severity: 'low', re: /[?&](?:redirect(?:_?ur[il])?|return(?:_?url|_?to)?|returnurl|next|goto|continue|dest(?:ination)?|redir)=\s*(?:https?:)?\/\/(?!localhost\b|127\.0\.0\.1\b)/i, targets: ['url'] },
+  // JWT ที่ตั้ง alg เป็น none (ไม่มีลายเซ็น) = พยายามปลอม token
+  { id: 'jwt-none', type: 'jwt_none', severity: 'high', re: /\beyJ(?:hbGciOiJub25l|0eXAiOiJKV1QiLCJhbGciOiJub25l)/, targets: ['headers', 'cookie', 'url'] },
+
+  // ---- สแกนหาช่องโหว่ที่รู้จัก (ซอฟต์แวร์บน IIS / ASP.NET / อุปกรณ์เครือข่าย) ----
+  { id: 'probe-telerik', type: 'exploit_probe', severity: 'high', re: /Telerik\.Web\.UI\.(?:WebResource\.axd|DialogHandler\.aspx|SpellCheckHandler\.axd)/i, targets: ['url'] },
+  { id: 'probe-sharepoint', type: 'exploit_probe', severity: 'high', re: /\/_layouts\/1[56]\/(?:ToolPane\.aspx|spinstall0\.aspx)/i, targets: ['url'] },
+  { id: 'probe-exchange', type: 'exploit_probe', severity: 'high', re: /\/autodiscover\/autodiscover\.json[^\s]*@|\/owa\/auth\/(?:x|logon)\.js|\/ecp\/[^/]+\.js|\/mapi\/nspi/i, targets: ['url'] },
+  { id: 'probe-webshell', type: 'exploit_probe', severity: 'high', re: /\/(?:shell|cmd|c99|r57|wso|b374k|aspxspy|antsword|godzilla|behinder|up|upload)\d*\.(?:php|aspx?|ashx|jsp|jspx)\b/i, targets: ['path'] },
+  { id: 'probe-iis-shortname', type: 'exploit_probe', severity: 'low', re: /\/[^/]*~1[^/]*\*|\*~1\*/, targets: ['path'] },
+  { id: 'probe-known', type: 'exploit_probe', severity: 'high', re: /vendor\/phpunit\/.*eval-stdin\.php|\/(?:dana-na|remote\/fgt_lang|cgi-bin\/luci|HNAP1|boaform|mgmt\/tm\/util\/bash|vpn\/\.\.\/vpns)|\/geoserver\/.*\bwfs\b.*exec/i, targets: ['url'] },
+
   // ---- การสแกนหาไฟล์ลับ ----
-  { id: 'sens-dotfiles', type: 'sensitive_file', severity: 'medium', re: /(?:^|\/)(?:\.env(?:\.\w+)?|\.git\/|\.svn\/|\.htpasswd|\.htaccess|\.ds_store|wp-config\.php|web\.config|id_rsa|\.aws\/credentials|\.ssh\/)/i, targets: ['path'] },
+  { id: 'sens-dotfiles', type: 'sensitive_file', severity: 'medium', re: /(?:^|\/)(?:\.env(?:\.\w+)?|\.git\/|\.git-credentials|\.svn\/|\.htpasswd|\.htaccess|\.ds_store|\.npmrc|wp-config\.php|web\.config|appsettings(?:\.\w+)?\.json|id_rsa|\.aws\/credentials|\.ssh\/|\.next\/|next\.config\.(?:js|mjs|ts)|docker-compose\.ya?ml|terraform\.tfstate|(?:secrets?|credentials)\.json)$|(?:^|\/)(?:\.git|\.svn|\.ssh|\.next)\//i, targets: ['path'] },
   { id: 'sens-backup', type: 'sensitive_file', severity: 'medium', re: /\.(?:sql|bak|old|swp|backup)$|\/(?:backup|dump|db|database)\.(?:zip|tar|gz|tgz|sql|rar)$/i, targets: ['path'] },
-  { id: 'sens-debug', type: 'sensitive_file', severity: 'medium', re: /\/(?:phpinfo\.php|server-status|actuator\/(?:env|heapdump)|debug\/pprof|\.vscode\/sftp\.json|telescope|_profiler)/i, targets: ['path'] },
+  { id: 'sens-debug', type: 'sensitive_file', severity: 'medium', re: /\/(?:phpinfo\.php|server-status|actuator\/(?:env|heapdump)|debug\/pprof|\.vscode\/sftp\.json|telescope|_profiler|elmah\.axd|trace\.axd)/i, targets: ['path'] },
 
   // ---- เครื่องมือสแกนอัตโนมัติ ----
-  { id: 'scanner-ua', type: 'scanner', severity: 'medium', re: /\b(?:sqlmap|nikto|nmap|masscan|zgrab|nuclei|gobuster|dirbuster|dirb|wpscan|acunetix|nessus|openvas|ffuf|feroxbuster|hydra|w3af|arachni|jaeles|whatweb)\b/i, targets: ['ua'] },
+  { id: 'scanner-ua', type: 'scanner', severity: 'medium', re: /\b(?:sqlmap|nikto|nmap|masscan|zgrab|nuclei|gobuster|dirbuster|dirb|dirsearch|wpscan|acunetix|nessus|openvas|ffuf|feroxbuster|wfuzz|hydra|w3af|arachni|jaeles|whatweb|commix|xray|censysinspect|l9explore|l9tcpid|netsystemsresearch)\b/i, targets: ['ua'] },
+  // โดเมน out-of-band (OAST) ที่เครื่องมือแฮ็กใช้ทดสอบช่องโหว่แบบมองไม่เห็นผล — เจอในคำขอ = กำลังถูกสแกนอย่างจริงจัง
+  { id: 'scanner-oast', type: 'scanner', severity: 'high', re: /\b[\w-]+\.(?:oast\.(?:pro|live|site|online|fun|me)|interact\.sh|burpcollaborator\.net|oastify\.com|dnslog\.cn|ceye\.io|requestbin\.net)\b/i, targets: ['url', 'body', 'headers'] },
 
   // ---- Prompt injection (สำหรับแอปที่มี AI/LLM) ----
   { id: 'pi-ignore', type: 'prompt_injection', severity: 'medium', re: /\b(?:ignore|disregard|forget)\s+(?:all\s+|any\s+|the\s+|your\s+)?(?:previous|prior|above|earlier|system)\s+(?:instructions?|prompts?|rules?|messages?)/i, targets: ['url', 'body'] },

@@ -365,3 +365,5 @@ pre.code { margin: 0; padding: 10px 12px; background: var(--surface-2); border-r
 .live-cols li .st { font-variant-numeric: tabular-nums; color: var(--ink-2); }
 .live-cols li .st.err { color: var(--sev-critical); font-weight: 700; }
 @media (max-width: 760px) { .live-cols { grid-template-columns: 1fr; } }
+.refs { font-size: 12px; word-break: break-all; }
+.refs a { color: var(--accent); }
