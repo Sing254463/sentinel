@@ -15,6 +15,7 @@ import { trapList } from './honeypot.js';
 import { collectorStatus, setCollectorEnabled } from './collector.js';
 import { listAgents, removeAgent } from './agents.js';
 import { checkSite, parseZapReport, saveScan, listScans, getScan, deleteScan, KB } from './scans.js';
+import { startSession, stopSession, sessionStatus } from './session.js';
 
 const PUBLIC = path.join(ROOT, 'public');
 const STATIC = { '/': 'index.html', '/app.js': 'app.js', '/style.css': 'style.css' };
@@ -80,6 +81,7 @@ bus.on('block', (b) => broadcast('block', b));
 bus.on('unblock', (b) => broadcast('unblock', b));
 bus.on('config', (c) => broadcast('config', c));
 bus.on('agent', (a) => broadcast('agent', a));
+bus.on('session', (st) => broadcast('session', st));
 setInterval(() => {
   for (const res of clients) res.write(': ping\n\n');
 }, 25_000).unref();
@@ -263,6 +265,16 @@ async function route(req, res) {
       return json(res, 400, { error: e.message });
     }
   }
+  if (p === '/api/session' && req.method === 'GET') return json(res, 200, sessionStatus());
+  if (p === '/api/session/start' && req.method === 'POST') {
+    const { url: target } = await readJson(req);
+    try {
+      return json(res, 200, await startSession(target));
+    } catch (e) {
+      return json(res, 400, { error: `เริ่มเฝ้าไม่ได้: ${e.message}` });
+    }
+  }
+  if (p === '/api/session/stop' && req.method === 'POST') return json(res, 200, (await stopSession()) || { active: false });
   if (p === '/api/scans' && req.method === 'GET') return json(res, 200, { rows: listScans(), kb: KB });
   const sm = /^\/api\/scans\/(\d+)$/.exec(p);
   if (sm && req.method === 'GET') {

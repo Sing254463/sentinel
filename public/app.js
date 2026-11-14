@@ -387,6 +387,7 @@ function renderInfo() {
 /* ---------- ตรวจความปลอดภัยเว็บ ---------- */
 const SCAN_TH = { high: 'สูง', medium: 'กลาง', low: 'ต่ำ', info: 'ข้อมูล', pass: 'ผ่าน' };
 const scanState = { kb: {}, current: null };
+const KIND_TH = { check: 'ตรวจครั้งเดียว', zap: 'รายงาน ZAP', session: 'เฝ้าขณะใช้งาน' };
 const scanBadge = (s) => `<span class="sev ${esc(s)}">${esc(SCAN_TH[s] || s)}</span>`;
 
 async function loadScans() {
@@ -423,7 +424,7 @@ function renderScanHistory(rows) {
         (s) => `<tr data-scan="${s.id}" class="${scanState.current?.id === s.id ? 'sel' : ''}">
         <td class="time" title="${esc(fullTime(s.ts))}">${ago(s.ts)}</td>
         <td class="path mono">${esc(s.target)}</td>
-        <td>${s.kind === 'zap' ? 'รายงาน ZAP' : 'Sentinel'}</td>
+        <td>${KIND_TH[s.kind] || s.kind}</td>
         <td><b>${esc(s.grade)}</b> <span class="muted">${s.score}</span></td>
         <td class="hide-sm">${['high', 'medium', 'low'].filter((k) => s.counts[k]).map((k) => `${scanBadge(k)} ${s.counts[k]}`).join(' &nbsp;') || '<span class="muted">ไม่มี</span>'}</td>
         <td class="num" style="white-space:nowrap">${s.kind === 'check' ? `<button class="btn small" data-recheck="${esc(s.target)}" title="ตรวจอีกครั้ง">ตรวจซ้ำ</button> ` : ''}<button class="btn small" data-del-scan="${s.id}" title="ลบ">ลบ</button></td></tr>`,
@@ -455,7 +456,7 @@ function renderScan(s) {
     <div class="scan-head">
       <div class="grade ${esc(s.grade)}">${esc(s.grade)}</div>
       <div class="t"><b class="mono">${esc(s.target)}</b>
-        <div class="hint">${s.kind === 'zap' ? `จากรายงาน ZAP${s.meta?.generated ? ' · สร้างเมื่อ ' + esc(s.meta.generated) : ''}` : `ตรวจโดย Sentinel · HTTP ${esc(s.meta?.status)}${s.meta?.chain?.length > 1 ? ` · redirect ${s.meta.chain.length - 1} ครั้ง` : ''}`} · ${esc(fullTime(s.ts))}</div>
+        <div class="hint">${s.kind === 'session' ? `เฝ้าขณะใช้งาน ${Math.max(1, Math.round((s.meta?.durationMs || 0) / 60000))} นาที · ${fmtN(s.meta?.pages?.filter((p) => p.kind === 'page').length)} หน้า · ${fmtN(s.meta?.requests)} คำขอ · การโจมตีที่ตรวจพบ ${fmtN(s.meta?.attacks)} ครั้ง` : s.kind === 'zap' ? `จากรายงาน ZAP${s.meta?.generated ? ' · สร้างเมื่อ ' + esc(s.meta.generated) : ''}` : `ตรวจโดย Sentinel · HTTP ${esc(s.meta?.status)}${s.meta?.chain?.length > 1 ? ` · redirect ${s.meta.chain.length - 1} ครั้ง` : ''}`} · ${esc(fullTime(s.ts))}</div>
         <div class="hint">คะแนน ${s.score}/100 — ${esc(gradeNote)}</div></div>
       ${s.kind === 'check' ? `<button type="button" class="btn" data-recheck="${esc(s.target)}">↻ ตรวจอีกครั้ง</button>` : ''}
       <div class="scan-counts">${['high', 'medium', 'low', 'info', 'pass'].map((k) => `<span>${scanBadge(k)} ${s.counts[k] || 0}</span>`).join('')}</div>
@@ -483,6 +484,7 @@ function renderScan(s) {
           .join('') || '<div class="hint">ไม่พบปัญหา 🎉</div>'
       }
     </div>
+    ${s.kind === 'session' && s.meta?.pages?.length ? `<details class="passes"><summary>หน้าที่เปิดระหว่างเฝ้า ${s.meta.pages.length} รายการ</summary><ul class="mono">${s.meta.pages.map((p) => `<li style="list-style:none">${esc(p.method)} ${esc(p.path)} → ${esc(p.status)} <span class="muted">×${p.count}</span></li>`).join('')}</ul></details>` : ''}
     ${passes.length ? `<details class="passes"><summary>ผ่านแล้ว ${passes.length} ข้อ</summary><ul>${passes.map((f) => `<li>${esc(f.title)}</li>`).join('')}</ul></details>` : ''}`;
 }
 
@@ -593,6 +595,81 @@ $('#scan-result').addEventListener('click', async (e) => {
   const saved = storage(() => localStorage.getItem('sentinel-scan-url'));
   if (saved) $('#scan-url').value = saved;
 }
+
+/* ---------- เฝ้าขณะใช้งาน ---------- */
+let session = { active: false };
+
+function renderSession() {
+  const el = $('#scan-live');
+  const st = session;
+  $('#session-start').hidden = st.active;
+  if (!st.active) {
+    el.hidden = true;
+    el.innerHTML = '';
+    return;
+  }
+  el.hidden = false;
+  const statusCls = (s) => (s >= 500 ? 'st err' : 'st');
+  el.innerHTML = `
+    <div class="live-top"><span class="dot"></span><b>กำลังเฝ้า</b> <span class="mono">${esc(st.target)}</span>
+      <span class="hint">· เริ่ม ${esc(ago(st.startedAt))}</span><div class="spacer"></div>
+      <button type="button" class="btn danger" id="session-stop">■ หยุดและสรุปผล</button></div>
+    <div class="live-url">เปิดเว็บผ่านลิงก์นี้ แล้วใช้งานตามปกติ (กดเมนู กรอกฟอร์ม ล็อกอิน):
+      <a class="mono" href="${esc(st.url)}" target="_blank" rel="noopener">${esc(st.url)}</a>
+      <button type="button" class="btn small" data-copy-live="${esc(st.url)}">คัดลอก</button></div>
+    <div class="live-stats"><span><b>${fmtN(st.pageCount)}</b>หน้า</span><span><b>${fmtN(st.requests)}</b>คำขอ</span>
+      <span><b>${fmtN(st.attacks)}</b>การโจมตีที่ตรวจพบ</span><span><b>${fmtN(st.issues.length)}</b>ปัญหา</span></div>
+    <div class="live-cols">
+      <div><div class="hint">ปัญหาที่พบระหว่างใช้งาน</div><ul>${
+        st.issues.map((i) => `<li>${scanBadge(i.severity)}<span class="p">${esc(i.title)}</span><span class="st">${i.count} หน้า</span></li>`).join('') || '<li class="hint">ยังไม่พบ — ลองเปิดหลายๆ หน้า</li>'
+      }</ul>
+      ${st.attackList.length ? `<div class="hint" style="margin-top:8px">การโจมตีที่ตรวจพบล่าสุด</div><ul>${st.attackList.map((a) => `<li>${sevBadge(a.severity)}<span class="p">${esc(label(a.type))} · <span class="mono">${esc(a.method)} ${esc(a.path)}</span></span><span class="${statusCls(a.status)}">${esc(a.status ?? '-')}</span></li>`).join('')}</ul>` : ''}</div>
+      <div><div class="hint">หน้าที่เปิดล่าสุด</div><ul>${
+        st.recent.map((p) => `<li><span class="p mono">${esc(p.method)} ${esc(p.path)}</span><span class="${statusCls(p.status)}">${esc(p.status)}</span></li>`).join('') || '<li class="hint">ยังไม่มี — กดลิงก์ด้านบนเพื่อเปิดเว็บ</li>'
+      }</ul></div>
+    </div>
+    <div class="hint">ถ้าเว็บเรียก API ที่อยู่คนละพอร์ต/โดเมน (เช่น :8080) แล้วข้อมูลไม่ขึ้น แปลว่า API อนุญาตเฉพาะ origin เดิม (CORS) — ให้เพิ่ม ${esc(new URL(st.url).origin)} ชั่วคราวตอนทดสอบ</div>`;
+}
+
+$('#session-start').addEventListener('click', async () => {
+  const btn = $('#session-start');
+  btn.disabled = true;
+  try {
+    session = await api('/api/session/start', { method: 'POST', body: { url: $('#scan-url').value } });
+    renderSession();
+    window.open(session.url, '_blank', 'noopener');
+  } catch (err) {
+    toast({ title: 'เริ่มเฝ้าไม่ได้', body: err.message, color: 'var(--sev-critical)' });
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$('#scan-live').addEventListener('click', async (e) => {
+  const cp = e.target.closest('[data-copy-live]');
+  if (cp) {
+    try {
+      await navigator.clipboard.writeText(cp.dataset.copyLive);
+      cp.textContent = 'คัดลอกแล้ว ✓';
+    } catch {}
+    return;
+  }
+  if (e.target.closest('#session-stop')) {
+    const saved = await api('/api/session/stop', { method: 'POST' });
+    session = { active: false };
+    renderSession();
+    if (saved.id) {
+      renderScan(saved);
+      loadScans();
+    }
+  }
+});
+
+async function loadSession() {
+  session = await api('/api/session');
+  renderSession();
+}
+setInterval(() => session.active && renderSession(), 30_000); // อัปเดต "เริ่ม … ที่แล้ว"
 
 /* ---------- เชื่อมต่อ server (agent) ---------- */
 let collector = null;
@@ -954,6 +1031,16 @@ function connect() {
     api('/api/info').then((i) => ((state.info = i), renderInfo()));
     loadCollector().catch(() => {});
   });
+  es.addEventListener('session', (m) => {
+    const st = JSON.parse(m.data);
+    if (st.active) {
+      session = st;
+      renderSession();
+    } else if (session.active) {
+      session = { active: false };
+      renderSession();
+    }
+  });
   es.addEventListener('agent', (m) => {
     const { kind, agent } = JSON.parse(m.data);
     loadCollector().catch(() => {});
@@ -1153,6 +1240,7 @@ async function boot() {
   await loadNotifs();
   await loadCollector().catch(() => {});
   loadScans().catch(() => {});
+  loadSession().catch(() => {});
   connect();
   setInterval(() => collector?.agents.length && renderCollector(), 30_000); // อัปเดต "ติดต่อล่าสุด"
   setInterval(() => api('/api/info').then((i) => ((state.info = i), renderInfo())).catch(() => {}), 30_000);

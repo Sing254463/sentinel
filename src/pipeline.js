@@ -71,7 +71,7 @@ export function record(ev) {
   };
   e.id = store.insertEvent(e);
   bus.emit('event', e);
-  alertEvent(e);
+  if (e.source !== 'session') alertEvent(e); // ตอนผู้ใช้ทดสอบเว็บตัวเอง ไม่ต้องส่ง LINE/Discord
 
   const score = addScore(e.ip, e.score, Date.now());
   const d = config.detection;

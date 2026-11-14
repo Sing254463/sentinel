@@ -175,6 +175,12 @@ export const KB = {
     nextjs: 'หน้าที่มีข้อมูลส่วนตัว ส่ง Cache-Control: no-store',
     iis: 'Response.Cache.SetCacheability(HttpCacheability.NoCache) ในหน้าที่มีข้อมูลส่วนตัว',
   },
+  'server-error': {
+    title: 'เว็บเกิด error (5xx) ระหว่างใช้งาน',
+    why: "คำขอนี้ทำให้โปรแกรมทำงานผิดพลาด ถ้าเกิดหลังกรอกข้อมูลแปลกๆ (เช่น เครื่องหมาย ' หรือ <) อาจแปลว่าโค้ดเอาข้อมูลจากผู้ใช้ไปใช้ตรงๆ โดยไม่ตรวจ — เช่น ต่อเป็นคำสั่ง SQL",
+    nextjs: 'ดู log ของ next dev / server ณ เวลานั้น แล้วแก้ให้ตรวจข้อมูลก่อนใช้ (เช่น zod) และใช้ parameter ในคำสั่ง SQL',
+    iis: 'ดู Event Viewer / log ของแอป ณ เวลานั้น · ใช้ SqlCommand + Parameters แทนการต่อข้อความ และตั้ง customErrors ไม่ให้แสดงรายละเอียด',
+  },
   info: { title: '', why: 'ข้อมูลประกอบ ไม่ต้องแก้', nextjs: '', iis: '' },
 };
 
@@ -227,6 +233,62 @@ function isLocal(host) {
   return /^(localhost|127\.\d+\.\d+\.\d+|\[::1\]|::1)$/i.test(host) || /\.localhost$/i.test(host);
 }
 
+// ตรวจจาก header ของคำตอบ — ใช้ทั้งการตรวจครั้งเดียว และการเฝ้าขณะใช้งาน (session.js)
+// document = false -> เป็นไฟล์/ API ที่ไม่ใช่หน้าเว็บ: ตรวจเฉพาะ cookie และ CORS
+export function headerFindings(h, { isHttps = false, document = true } = {}) {
+  const out = [];
+  const add = (id, severity, detail, evidence = '') => out.push({ id, severity, title: KB[id].title, detail, evidence });
+  const pass = (title) => out.push({ id: 'pass', severity: 'pass', title });
+  if (document) {
+    if (isHttps) {
+      if (!h['strict-transport-security']) add('hsts', 'low', 'ไม่พบ header Strict-Transport-Security');
+      else pass('มี HSTS');
+    }
+    // CSP / clickjacking
+    const csp = String(h['content-security-policy'] || '');
+    if (!csp) add('csp', 'medium', 'ไม่พบ header Content-Security-Policy');
+    else {
+      pass('มี Content-Security-Policy');
+      const script = (/script-src([^;]*)/i.exec(csp) || /default-src([^;]*)/i.exec(csp) || [])[1] || '';
+      if (/'unsafe-inline'|'unsafe-eval'/.test(script) && !/'nonce-|'strict-dynamic'/.test(script)) add('csp-weak', 'info', 'script-src มี ' + (script.match(/'unsafe-(inline|eval)'/g) || []).join(' '));
+    }
+    if (!h['x-frame-options'] && !/frame-ancestors/i.test(csp)) add('clickjacking', 'medium', 'ไม่มีทั้ง X-Frame-Options และ CSP frame-ancestors');
+    else pass('กัน Clickjacking แล้ว');
+
+    if (String(h['x-content-type-options'] || '').toLowerCase() !== 'nosniff') add('nosniff', 'low', 'ไม่พบ X-Content-Type-Options: nosniff');
+    else pass('มี X-Content-Type-Options: nosniff');
+    if (!h['referrer-policy']) add('referrer', 'info', 'ไม่พบ header Referrer-Policy');
+    else pass('มี Referrer-Policy');
+    if (!h['permissions-policy']) add('permissions', 'info', 'ไม่พบ header Permissions-Policy');
+
+    // การเปิดเผยข้อมูล
+    if (h['x-powered-by']) add('powered-by', 'low', 'X-Powered-By: ' + h['x-powered-by'], String(h['x-powered-by']));
+    else pass('ไม่บอก X-Powered-By');
+    const ver = ['x-aspnet-version', 'x-aspnetmvc-version'].filter((k) => h[k]).map((k) => `${k}: ${h[k]}`);
+    if (h.server && /\d/.test(h.server)) ver.unshift('Server: ' + h.server);
+    if (ver.length) add('server-version', 'low', ver.join(' · '), ver.join(' · '));
+  }
+
+  // cookie
+  const cookies = [].concat(h['set-cookie'] || []);
+  for (const c of cookies) {
+    const name = c.split('=')[0].trim();
+    const attrs = c.toLowerCase();
+    const sensitive = /sess|auth|token|login|asp\.net|aspxauth|jwt|sid/i.test(name);
+    if (!/;\s*httponly/.test(attrs)) add('cookie-httponly', sensitive ? 'medium' : 'low', `cookie "${name}" ไม่มี HttpOnly${sensitive ? ' (ดูเหมือนเป็น cookie ของการล็อกอิน)' : ''}`, name);
+    if (isHttps && !/;\s*secure/.test(attrs)) add('cookie-secure', 'low', `cookie "${name}" ไม่มี Secure`, name);
+    if (!/;\s*samesite=/.test(attrs)) add('cookie-samesite', 'low', `cookie "${name}" ไม่มี SameSite`, name);
+  }
+  if (cookies.length && !out.some((f) => f.id.startsWith('cookie-'))) pass(`ตั้งค่า cookie ถูกต้อง (${cookies.length} ตัว)`);
+
+  // CORS
+  if (h['access-control-allow-origin'] === '*') {
+    add('cors', String(h['access-control-allow-credentials']) === 'true' ? 'medium' : 'info', 'Access-Control-Allow-Origin: *');
+  }
+
+  return out;
+}
+
 export async function checkSite(input) {
   let target = String(input || '').trim();
   if (!/^https?:\/\//i.test(target)) target = 'http://' + target;
@@ -273,53 +335,12 @@ export async function checkSite(input) {
       else if (days < 30) add('cert', 'low', `ใบรับรองจะหมดอายุในอีก ${days} วัน`, res.cert.subject);
       else pass(`ใบรับรองใช้ได้ (เหลือ ${days} วัน · ออกโดย ${res.cert.issuer})`);
     }
-    if (!h['strict-transport-security']) add('hsts', 'low', 'ไม่พบ header Strict-Transport-Security');
-    else pass('มี HSTS');
   }
   // redirect ไปเว็บอื่น
   const hosts = [...new Set(chain.map((c) => new URL(c.url).host))];
   if (hosts.length > 1) out.push({ id: 'info', severity: 'info', title: 'มีการ redirect ไปโดเมนอื่น', detail: hosts.join(' → ') });
 
-  // CSP / clickjacking
-  const csp = String(h['content-security-policy'] || '');
-  if (!csp) add('csp', 'medium', 'ไม่พบ header Content-Security-Policy');
-  else {
-    pass('มี Content-Security-Policy');
-    const script = (/script-src([^;]*)/i.exec(csp) || /default-src([^;]*)/i.exec(csp) || [])[1] || '';
-    if (/'unsafe-inline'|'unsafe-eval'/.test(script) && !/'nonce-|'strict-dynamic'/.test(script)) add('csp-weak', 'info', 'script-src มี ' + (script.match(/'unsafe-(inline|eval)'/g) || []).join(' '));
-  }
-  if (!h['x-frame-options'] && !/frame-ancestors/i.test(csp)) add('clickjacking', 'medium', 'ไม่มีทั้ง X-Frame-Options และ CSP frame-ancestors');
-  else pass('กัน Clickjacking แล้ว');
-
-  if (String(h['x-content-type-options'] || '').toLowerCase() !== 'nosniff') add('nosniff', 'low', 'ไม่พบ X-Content-Type-Options: nosniff');
-  else pass('มี X-Content-Type-Options: nosniff');
-  if (!h['referrer-policy']) add('referrer', 'info', 'ไม่พบ header Referrer-Policy');
-  else pass('มี Referrer-Policy');
-  if (!h['permissions-policy']) add('permissions', 'info', 'ไม่พบ header Permissions-Policy');
-
-  // การเปิดเผยข้อมูล
-  if (h['x-powered-by']) add('powered-by', 'low', 'X-Powered-By: ' + h['x-powered-by'], String(h['x-powered-by']));
-  else pass('ไม่บอก X-Powered-By');
-  const ver = ['x-aspnet-version', 'x-aspnetmvc-version'].filter((k) => h[k]).map((k) => `${k}: ${h[k]}`);
-  if (h.server && /\d/.test(h.server)) ver.unshift('Server: ' + h.server);
-  if (ver.length) add('server-version', 'low', ver.join(' · '), ver.join(' · '));
-
-  // cookie
-  const cookies = [].concat(h['set-cookie'] || []);
-  for (const c of cookies) {
-    const name = c.split('=')[0].trim();
-    const attrs = c.toLowerCase();
-    const sensitive = /sess|auth|token|login|asp\.net|aspxauth|jwt|sid/i.test(name);
-    if (!/;\s*httponly/.test(attrs)) add('cookie-httponly', sensitive ? 'medium' : 'low', `cookie "${name}" ไม่มี HttpOnly${sensitive ? ' (ดูเหมือนเป็น cookie ของการล็อกอิน)' : ''}`, name);
-    if (isHttps && !/;\s*secure/.test(attrs)) add('cookie-secure', 'low', `cookie "${name}" ไม่มี Secure`, name);
-    if (!/;\s*samesite=/.test(attrs)) add('cookie-samesite', 'low', `cookie "${name}" ไม่มี SameSite`, name);
-  }
-  if (cookies.length && !out.some((f) => f.id.startsWith('cookie-'))) pass(`ตั้งค่า cookie ถูกต้อง (${cookies.length} ตัว)`);
-
-  // CORS
-  if (h['access-control-allow-origin'] === '*') {
-    add('cors', String(h['access-control-allow-credentials']) === 'true' ? 'medium' : 'info', 'Access-Control-Allow-Origin: *');
-  }
+  out.push(...headerFindings(h, { isHttps }));
 
   // เนื้อหาหน้า
   const body = res.body || '';
@@ -462,7 +483,7 @@ export function parseZapReport(text) {
 const SEV_ORDER = { high: 0, medium: 1, low: 2, info: 3, pass: 4 };
 const PENALTY = { high: 30, medium: 12, low: 4, info: 0, pass: 0 };
 
-function finalize(kind, target, findings, meta) {
+export function finalize(kind, target, findings, meta) {
   findings.sort((a, b) => SEV_ORDER[a.severity] - SEV_ORDER[b.severity]);
   const counts = { high: 0, medium: 0, low: 0, info: 0, pass: 0 };
   for (const f of findings) counts[f.severity]++;

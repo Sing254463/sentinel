@@ -350,3 +350,18 @@ pre.code { margin: 0; padding: 10px 12px; background: var(--surface-2); border-r
 .chip .g.F { --g: var(--sev-critical); }
 .chip .u { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chip:disabled { opacity: 0.6; cursor: progress; }
+/* เฝ้าขณะใช้งาน */
+#scan-live { border: 1px solid color-mix(in srgb, var(--good) 45%, var(--border)); border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; display: grid; gap: 10px; background: color-mix(in srgb, var(--good) 5%, transparent); }
+.live-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.live-top .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--good); animation: pulse 2s infinite; flex: none; }
+.live-url { font-size: 13px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.live-url a { font-weight: 700; color: var(--accent); }
+.live-stats { display: flex; gap: 18px; flex-wrap: wrap; font-size: 12.5px; color: var(--ink-2); }
+.live-stats b { font-size: 18px; color: var(--ink); margin-right: 3px; font-variant-numeric: tabular-nums; }
+.live-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; font-size: 12.5px; }
+.live-cols ul { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 3px; }
+.live-cols li { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.live-cols li .p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
+.live-cols li .st { font-variant-numeric: tabular-nums; color: var(--ink-2); }
+.live-cols li .st.err { color: var(--sev-critical); font-weight: 700; }
+@media (max-width: 760px) { .live-cols { grid-template-columns: 1fr; } }

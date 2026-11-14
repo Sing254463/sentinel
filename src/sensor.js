@@ -56,9 +56,12 @@ function send(res, status, type, body, extra = {}) {
   res.end(body);
 }
 
-function proxy(req, res, body, ip) {
+// ค่าของตัวดักจับแต่ละตัว: ตัวหลักใช้ config.sensor, ตัวที่เปิดตอน "เฝ้าขณะใช้งาน" ส่งค่าของตัวเองมา
+const opt = (o, k) => o[k] ?? config.sensor[k];
+
+function proxy(req, res, body, ip, o) {
   return new Promise((resolve) => {
-    const target = new URL(config.sensor.upstream);
+    const target = new URL(opt(o, 'upstream'));
     const lib = target.protocol === 'https:' ? https : http;
     const headers = { ...req.headers };
     delete headers['x-sentinel-sim-ip'];
@@ -92,7 +95,20 @@ function proxy(req, res, body, ip) {
         timeout: config.sensor.upstreamTimeoutMs,
       },
       (upRes) => {
-        res.writeHead(upRes.statusCode, upRes.rawHeaders);
+        let raw = upRes.rawHeaders;
+        // redirect ไปที่ URL จริงของเว็บ -> เปลี่ยนให้กลับมาผ่านตัวดักจับ (ไม่หลุดออกไปตอนกำลังเฝ้า)
+        if (o.publicOrigin && upRes.headers.location) {
+          raw = raw.slice();
+          for (let i = 0; i < raw.length; i += 2) {
+            if (raw[i].toLowerCase() === 'location' && raw[i + 1].startsWith(target.origin)) raw[i + 1] = o.publicOrigin + raw[i + 1].slice(target.origin.length);
+          }
+        }
+        try {
+          o.onResponse?.({ method: req.method, url: req.url, status: upRes.statusCode, headers: upRes.headers });
+        } catch (err) {
+          console.error('[sensor] onResponse:', err);
+        }
+        res.writeHead(upRes.statusCode, raw);
         upRes.pipe(res);
         upRes.on('end', () => done(upRes.statusCode));
         upRes.on('error', () => done(upRes.statusCode));
@@ -107,7 +123,7 @@ function proxy(req, res, body, ip) {
   });
 }
 
-async function handle(req, res) {
+async function handle(req, res, o) {
   const now = Date.now();
   const ip = clientIp(req);
   store.bumpTraffic(now);
@@ -133,12 +149,12 @@ async function handle(req, res) {
     query: url.search.slice(1),
     ua: req.headers['user-agent'] || '',
     headers: pickHeaders(req.headers),
-    source: 'sensor',
+    source: o.source || 'sensor',
   };
   const bodyText = body.length ? body.subarray(0, config.sensor.inspectBodyBytes).toString('utf8') : '';
 
   // 1) พฤติกรรมยิงถี่
-  const fl = checkFlood(ip, now);
+  const fl = o.flood === false ? null : checkFlood(ip, now);
   if (fl) record({ ...info, ...fl, action: 'logged' });
   if (store.isBlocked(ip)) {
     runtime.blockedRequests++;
@@ -146,7 +162,7 @@ async function handle(req, res) {
   }
 
   // 2) กับดัก
-  const trap = matchTrap(url.pathname);
+  const trap = o.honeypot === false ? null : matchTrap(url.pathname);
   if (trap) {
     const r = trap.respond({ method: req.method, body: bodyText });
     const also = inspect({ path: info.path, query: info.query, body: bodyText, headers: req.headers });
@@ -166,15 +182,15 @@ async function handle(req, res) {
 
   // 3) ตรวจรูปแบบการโจมตี
   const found = inspect({ path: info.path, query: info.query, body: bodyText, headers: req.headers });
-  if (found && config.sensor.mode === 'block' && SEV_RANK[found.severity] >= SEV_RANK[config.sensor.blockSeverity]) {
+  if (found && opt(o, 'mode') === 'block' && SEV_RANK[found.severity] >= SEV_RANK[config.sensor.blockSeverity]) {
     const ev = record({ ...info, ...found, body: bodyText, action: 'blocked', status: 403 });
     return send(res, 403, 'text/html', BLOCK_PAGE(ev.id));
   }
 
   // 4) ส่งต่อไปยังแอปจริง
   let status;
-  if (config.sensor.upstream) {
-    status = await proxy(req, res, body, ip);
+  if (opt(o, 'upstream')) {
+    status = await proxy(req, res, body, ip, o);
   } else {
     status = url.pathname === '/' ? 200 : 404;
     send(res, status, 'text/plain', status === 200 ? 'Sentinel sensor is running.' : 'Not Found');
@@ -186,14 +202,14 @@ async function handle(req, res) {
   }
 }
 
-export function startSensor() {
+export function startSensor(o = {}) {
   const server = http.createServer((req, res) => {
-    handle(req, res).catch((err) => {
+    handle(req, res, o).catch((err) => {
       console.error('[sensor] error:', err);
       send(res, 500, 'text/plain', '500 Internal Error');
     });
   });
   server.on('clientError', (err, socket) => socket.destroy());
-  server.listen(config.sensor.port, config.sensor.host);
+  server.listen(o.port ?? config.sensor.port, o.host ?? config.sensor.host);
   return server;
 }
