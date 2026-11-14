@@ -16,6 +16,7 @@ import { collectorStatus, setCollectorEnabled } from './collector.js';
 import { listAgents, removeAgent } from './agents.js';
 import { checkSite, parseZapReport, saveScan, listScans, getScan, deleteScan, KB } from './scans.js';
 import { startSession, stopSession, sessionStatus } from './session.js';
+import { renderScanReport } from './report.js';
 
 const PUBLIC = path.join(ROOT, 'public');
 const STATIC = { '/': 'index.html', '/app.js': 'app.js', '/style.css': 'style.css' };
@@ -149,7 +150,7 @@ async function route(req, res) {
     return json(res, 200, { ok: true, results: items.map((it) => ingestOne(it, req.headers['x-app-name'])) });
   }
 
-  if (!p.startsWith('/api/')) return json(res, 404, { error: 'not found' });
+  if (!p.startsWith('/api/') && !p.startsWith('/report/')) return json(res, 404, { error: 'not found' });
   if (!authorized(req, url)) return json(res, 401, { error: 'unauthorized' });
 
   if (p === '/api/stream') {
@@ -264,6 +265,14 @@ async function route(req, res) {
     } catch (e) {
       return json(res, 400, { error: e.message });
     }
+  }
+  // รายงานพร้อมพิมพ์ / บันทึก PDF
+  const rm = /^\/report\/scan\/(\d+)$/.exec(p);
+  if (rm && req.method === 'GET') {
+    const s = getScan(Number(rm[1]));
+    if (!s) return json(res, 404, { error: 'not found' });
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" });
+    return res.end(renderScanReport(s));
   }
   if (p === '/api/session' && req.method === 'GET') return json(res, 200, sessionStatus());
   if (p === '/api/session/start' && req.method === 'POST') {

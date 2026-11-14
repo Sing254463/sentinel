@@ -458,6 +458,7 @@ function renderScan(s) {
       <div class="t"><b class="mono">${esc(s.target)}</b>
         <div class="hint">${s.kind === 'session' ? `เฝ้าขณะใช้งาน ${Math.max(1, Math.round((s.meta?.durationMs || 0) / 60000))} นาที · ${fmtN(s.meta?.pages?.filter((p) => p.kind === 'page').length)} หน้า · ${fmtN(s.meta?.requests)} คำขอ · การโจมตีที่ตรวจพบ ${fmtN(s.meta?.attacks)} ครั้ง` : s.kind === 'zap' ? `จากรายงาน ZAP${s.meta?.generated ? ' · สร้างเมื่อ ' + esc(s.meta.generated) : ''}` : `ตรวจโดย Sentinel · HTTP ${esc(s.meta?.status)}${s.meta?.chain?.length > 1 ? ` · redirect ${s.meta.chain.length - 1} ครั้ง` : ''}`} · ${esc(fullTime(s.ts))}</div>
         <div class="hint">คะแนน ${s.score}/100 — ${esc(gradeNote)}</div></div>
+      <a class="btn" href="/report/scan/${s.id}${state.token ? `?token=${encodeURIComponent(state.token)}` : ''}" target="_blank" rel="noopener">🖨 พิมพ์รายงาน</a>
       ${s.kind === 'check' ? `<button type="button" class="btn" data-recheck="${esc(s.target)}">↻ ตรวจอีกครั้ง</button>` : ''}
       <div class="scan-counts">${['high', 'medium', 'low', 'info', 'pass'].map((k) => `<span>${scanBadge(k)} ${s.counts[k] || 0}</span>`).join('')}</div>
     </div>
