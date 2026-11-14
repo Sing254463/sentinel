@@ -384,6 +384,182 @@ function renderInfo() {
   $('#info').innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
 }
 
+/* ---------- ตรวจความปลอดภัยเว็บ ---------- */
+const SCAN_TH = { high: 'สูง', medium: 'กลาง', low: 'ต่ำ', info: 'ข้อมูล', pass: 'ผ่าน' };
+const scanState = { kb: {}, current: null };
+const scanBadge = (s) => `<span class="sev ${esc(s)}">${esc(SCAN_TH[s] || s)}</span>`;
+
+async function loadScans() {
+  const r = await api('/api/scans');
+  scanState.kb = r.kb;
+  renderScanHistory(r.rows);
+}
+
+function renderScanHistory(rows) {
+  const el = $('#scan-history');
+  if (!rows.length) {
+    el.innerHTML = '<div class="hint">ยังไม่เคยตรวจ — ใส่ URL แล้วกด "ตรวจ"</div>';
+    return;
+  }
+  el.innerHTML = `<div class="table-wrap"><table class="tbl"><thead><tr><th>เวลา</th><th>เว็บ</th><th>วิธี</th><th>เกรด</th><th class="hide-sm">ปัญหา</th><th></th></tr></thead><tbody>
+    ${rows
+      .map(
+        (s) => `<tr data-scan="${s.id}" class="${scanState.current?.id === s.id ? 'sel' : ''}">
+        <td class="time" title="${esc(fullTime(s.ts))}">${ago(s.ts)}</td>
+        <td class="path mono">${esc(s.target)}</td>
+        <td>${s.kind === 'zap' ? 'รายงาน ZAP' : 'Sentinel'}</td>
+        <td><b>${esc(s.grade)}</b> <span class="muted">${s.score}</span></td>
+        <td class="hide-sm">${['high', 'medium', 'low'].filter((k) => s.counts[k]).map((k) => `${scanBadge(k)} ${s.counts[k]}`).join(' &nbsp;') || '<span class="muted">ไม่มี</span>'}</td>
+        <td class="num"><button class="btn small" data-del-scan="${s.id}" title="ลบ">ลบ</button></td></tr>`,
+      )
+      .join('')}</tbody></table></div>`;
+}
+
+function fixBlock(id, f) {
+  const kb = scanState.kb[id];
+  if (f.defend?.length) return `<div><b>วิธีป้องกัน</b><ul>${f.defend.map((d) => `<li>${esc(d)}</li>`).join('')}</ul></div>`;
+  if (kb && (kb.nextjs || kb.iis)) {
+    return `<div><b>วิธีแก้</b>
+      <div class="fix-tabs" role="tablist"><button type="button" class="on" data-fix="nextjs">Next.js</button><button type="button" data-fix="iis">IIS / ASP.NET</button></div>
+      <div class="cmd"><pre class="code mono" data-fix-nextjs="${esc(kb.nextjs)}" data-fix-iis="${esc(kb.iis)}">${esc(kb.nextjs)}</pre><button type="button" class="btn small" data-copy-fix>คัดลอก</button></div></div>`;
+  }
+  if (f.fix) return `<div><b>วิธีแก้ (จาก ZAP)</b><div class="hint">${esc(f.fix)}</div></div>`;
+  return '';
+}
+
+function renderScan(s) {
+  scanState.current = s;
+  const issues = s.findings.filter((f) => f.severity !== 'pass');
+  const passes = s.findings.filter((f) => f.severity === 'pass');
+  const cmp = s.meta?.compare;
+  const kbWhy = (f) => f.why || scanState.kb[f.id]?.why || '';
+  const gradeNote = { A: 'ดีมาก', B: 'ดี มีจุดเล็กน้อยควรปรับ', C: 'พอใช้ ควรแก้ข้อระดับกลาง', D: 'ควรแก้โดยเร็ว', F: 'มีปัญหาร้ายแรง แก้ก่อนใช้งานจริง' }[s.grade];
+
+  $('#scan-result').innerHTML = `
+    <div class="scan-head">
+      <div class="grade ${esc(s.grade)}">${esc(s.grade)}</div>
+      <div class="t"><b class="mono">${esc(s.target)}</b>
+        <div class="hint">${s.kind === 'zap' ? `จากรายงาน ZAP${s.meta?.generated ? ' · สร้างเมื่อ ' + esc(s.meta.generated) : ''}` : `ตรวจโดย Sentinel · HTTP ${esc(s.meta?.status)}${s.meta?.chain?.length > 1 ? ` · redirect ${s.meta.chain.length - 1} ครั้ง` : ''}`} · ${esc(fullTime(s.ts))}</div>
+        <div class="hint">คะแนน ${s.score}/100 — ${esc(gradeNote)}</div></div>
+      <div class="scan-counts">${['high', 'medium', 'low', 'info', 'pass'].map((k) => `<span>${scanBadge(k)} ${s.counts[k] || 0}</span>`).join('')}</div>
+    </div>
+    ${
+      cmp
+        ? `<div class="compare">เทียบกับการตรวจครั้งก่อนของเว็บนี้:
+          ${cmp.fixed.length ? `<span class="ok">แก้แล้ว ${cmp.fixed.length} ข้อ</span> (${cmp.fixed.map(esc).join(', ')})` : 'ยังไม่มีข้อที่แก้เพิ่ม'}
+          ${cmp.added.length ? ` · <span class="bad">พบใหม่ ${cmp.added.length} ข้อ</span> (${cmp.added.map(esc).join(', ')})` : ''}
+          · ยังเหลือ ${cmp.remaining} ข้อ</div>`
+        : ''
+    }
+    <div class="findings">
+      ${
+        issues
+          .map(
+            (f) => `<details class="finding">
+          <summary>${scanBadge(f.severity)}<span><b>${esc(f.title)}</b>${f.zapName && f.zapName !== f.title ? ` <span class="hint">· ${esc(f.zapName)}</span>` : ''}</span><span class="d">${esc(f.detail || '')}</span></summary>
+          <div class="body">
+            ${kbWhy(f) ? `<div><b>ทำไมต้องสนใจ</b><div>${esc(kbWhy(f))}</div></div>` : ''}
+            ${f.urls?.length ? `<div><b>พบที่</b><ul class="mono">${f.urls.map((u) => `<li>${esc(u)}</li>`).join('')}${f.count > f.urls.length ? `<li>…อีก ${f.count - f.urls.length} จุด</li>` : ''}</ul></div>` : ''}
+            ${fixBlock(f.id, f)}
+          </div></details>`,
+          )
+          .join('') || '<div class="hint">ไม่พบปัญหา 🎉</div>'
+      }
+    </div>
+    ${passes.length ? `<details class="passes"><summary>ผ่านแล้ว ${passes.length} ข้อ</summary><ul>${passes.map((f) => `<li>${esc(f.title)}</li>`).join('')}</ul></details>` : ''}`;
+}
+
+$('#scan-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const btn = $('#scan-go');
+  btn.disabled = true;
+  btn.textContent = 'กำลังตรวจ…';
+  try {
+    const s = await api('/api/scan/check', { method: 'POST', body: { url: $('#scan-url').value } });
+    renderScan(s);
+    storage(() => localStorage.setItem('sentinel-scan-url', $('#scan-url').value));
+    loadScans();
+  } catch (err) {
+    toast({ title: 'ตรวจไม่สำเร็จ', body: err.message, color: 'var(--sev-critical)' });
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'ตรวจ';
+  }
+});
+
+async function importZap(file) {
+  if (!file) return;
+  if (file.size > 25 * 1024 * 1024) return toast({ title: 'ไฟล์ใหญ่เกินไป', body: 'รองรับไม่เกิน 25 MB' });
+  try {
+    const s = await api('/api/scan/zap', { method: 'POST', body: { content: await file.text() } });
+    renderScan(s);
+    loadScans();
+    toast({ title: 'นำเข้ารายงาน ZAP แล้ว', body: s.target, color: 'var(--accent)' });
+  } catch (err) {
+    toast({ title: 'นำเข้าไม่สำเร็จ', body: err.message, color: 'var(--sev-critical)' });
+  }
+}
+$('#zap-file').addEventListener('change', (e) => {
+  importZap(e.target.files[0]);
+  e.target.value = '';
+});
+const drop = $('#zap-drop');
+drop.addEventListener('dragover', (e) => {
+  e.preventDefault();
+  drop.classList.add('over');
+});
+drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+drop.addEventListener('drop', (e) => {
+  e.preventDefault();
+  drop.classList.remove('over');
+  importZap(e.dataTransfer.files[0]);
+});
+
+$('#scan-history').addEventListener('click', async (e) => {
+  const del = e.target.closest('[data-del-scan]');
+  if (del) {
+    e.stopPropagation();
+    if (!confirm('ลบผลการตรวจนี้?')) return;
+    await api(`/api/scans/${del.dataset.delScan}`, { method: 'DELETE' });
+    if (scanState.current?.id === Number(del.dataset.delScan)) {
+      scanState.current = null;
+      $('#scan-result').innerHTML = '';
+    }
+    return loadScans();
+  }
+  const row = e.target.closest('[data-scan]');
+  if (row) {
+    renderScan(await api(`/api/scans/${row.dataset.scan}`));
+    loadScans();
+  }
+});
+
+$('#scan-result').addEventListener('click', async (e) => {
+  const tab = e.target.closest('[data-fix]');
+  if (tab) {
+    const box = tab.closest('div');
+    box.querySelectorAll('[data-fix]').forEach((b) => b.classList.toggle('on', b === tab));
+    const pre = box.parentElement.querySelector('pre');
+    pre.textContent = pre.dataset[tab.dataset.fix === 'iis' ? 'fixIis' : 'fixNextjs'];
+    return;
+  }
+  const cp = e.target.closest('[data-copy-fix]');
+  if (cp) {
+    try {
+      await navigator.clipboard.writeText(cp.previousElementSibling.textContent);
+      cp.textContent = 'คัดลอกแล้ว ✓';
+      setTimeout(() => (cp.textContent = 'คัดลอก'), 1500);
+    } catch {
+      toast({ title: 'คัดลอกไม่สำเร็จ', body: 'เลือกข้อความแล้วกด Ctrl+C แทน' });
+    }
+  }
+});
+
+{
+  const saved = storage(() => localStorage.getItem('sentinel-scan-url'));
+  if (saved) $('#scan-url').value = saved;
+}
+
 /* ---------- เชื่อมต่อ server (agent) ---------- */
 let collector = null;
 let chosenIp = storage(() => localStorage.getItem('sentinel-collector-ip')) || '';
@@ -942,6 +1118,7 @@ async function boot() {
   await refreshAll();
   await loadNotifs();
   await loadCollector().catch(() => {});
+  loadScans().catch(() => {});
   connect();
   setInterval(() => collector?.agents.length && renderCollector(), 30_000); // อัปเดต "ติดต่อล่าสุด"
   setInterval(() => api('/api/info').then((i) => ((state.info = i), renderInfo())).catch(() => {}), 30_000);

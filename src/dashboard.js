@@ -14,6 +14,7 @@ import { configuredChannels, testAlert } from './alerts.js';
 import { trapList } from './honeypot.js';
 import { collectorStatus, setCollectorEnabled } from './collector.js';
 import { listAgents, removeAgent } from './agents.js';
+import { checkSite, parseZapReport, saveScan, listScans, getScan, deleteScan, KB } from './scans.js';
 
 const PUBLIC = path.join(ROOT, 'public');
 const STATIC = { '/': 'index.html', '/app.js': 'app.js', '/style.css': 'style.css' };
@@ -244,6 +245,31 @@ async function route(req, res) {
     bus.emit('config', { mode });
     return json(res, 200, { mode });
   }
+
+  /* ---------- ตรวจความปลอดภัยเว็บ ---------- */
+  if (p === '/api/scan/check' && req.method === 'POST') {
+    const { url: target } = await readJson(req);
+    try {
+      return json(res, 200, saveScan(await checkSite(target)));
+    } catch (e) {
+      return json(res, 400, { error: `เปิดหน้าเว็บไม่ได้: ${e.code === 'ECONNREFUSED' ? 'ไม่มีเว็บเปิดอยู่ที่ URL นี้ (ลืมรัน npm run dev หรือเปล่า?)' : e.message}` });
+    }
+  }
+  if (p === '/api/scan/zap' && req.method === 'POST') {
+    const { content } = await readJson(req, 30 * 1024 * 1024);
+    try {
+      return json(res, 200, saveScan(parseZapReport(content)));
+    } catch (e) {
+      return json(res, 400, { error: e.message });
+    }
+  }
+  if (p === '/api/scans' && req.method === 'GET') return json(res, 200, { rows: listScans(), kb: KB });
+  const sm = /^\/api\/scans\/(\d+)$/.exec(p);
+  if (sm && req.method === 'GET') {
+    const s = getScan(Number(sm[1]));
+    return s ? json(res, 200, s) : json(res, 404, { error: 'not found' });
+  }
+  if (sm && req.method === 'DELETE') return json(res, 200, { ok: deleteScan(Number(sm[1])) });
 
   if (p === '/api/defense') return json(res, 200, DEFENSE);
   if (p === '/api/test-alert' && req.method === 'POST') return json(res, 200, await testAlert());

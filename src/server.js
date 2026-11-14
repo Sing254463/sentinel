@@ -26,13 +26,25 @@ export async function startSentinel() {
 
   const servers = [];
   const wait = [];
-  const add = (server, name, port) => {
+  const warnings = [];
+  // optional = พอร์ตชนแล้วไม่ต้องหยุดทั้งระบบ (เช่น กำลังรัน npm run dev ของเว็บตัวเองที่พอร์ต 3000 / API ที่ 8080)
+  const add = (server, name, port, optional = false) => {
     servers.push(server);
-    wait.push(listening(server, name, port));
+    const p = listening(server, name, port);
+    wait.push(
+      optional
+        ? p.catch((err) => {
+            if (err.code !== 'EADDRINUSE') throw err;
+            servers.splice(servers.indexOf(server), 1);
+            warnings.push(`พอร์ต ${port} ถูกโปรแกรมอื่นใช้อยู่ — ข้าม${name}`);
+            console.warn(`[sentinel] ${warnings.at(-1)}`);
+          })
+        : p,
+    );
   };
 
-  if (config.demoTarget.enabled) add(startDemoTarget(), 'แอปเดโม', config.demoTarget.port);
-  add(startSensor(), 'ตัวดักจับ', config.sensor.port);
+  if (config.demoTarget.enabled) add(startDemoTarget(), 'แอปเดโม', config.demoTarget.port, true);
+  add(startSensor(), 'ตัวดักจับ', config.sensor.port, true);
   add(startDashboard(), 'แดชบอร์ด', config.dashboard.port);
 
   try {
@@ -52,5 +64,6 @@ export async function startSentinel() {
   return {
     dashboardUrl: `http://${config.dashboard.host === '0.0.0.0' ? '127.0.0.1' : config.dashboard.host}:${config.dashboard.port}`,
     close: () => servers.forEach((s) => s.close()),
+    warnings,
   };
 }

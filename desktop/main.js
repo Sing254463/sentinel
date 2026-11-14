@@ -205,6 +205,7 @@ function buildMenu() {
   return Menu.buildFromTemplate([
     { label: 'เปิดแดชบอร์ด', click: () => showWindow(), accelerator: undefined },
     { label: 'เปิดในเบราว์เซอร์', click: () => shell.openExternal(dashboardUrl) },
+    { label: 'ตรวจความปลอดภัยเว็บ…', click: () => showWindow("document.getElementById('scan-card').scrollIntoView({behavior:'smooth'});document.getElementById('scan-url').focus()") },
     { label: 'เชื่อมต่อ Server (Agent)…', click: () => showWindow("document.getElementById('agents-card').scrollIntoView({behavior:'smooth'})") },
     { type: 'separator' },
     {
@@ -354,6 +355,9 @@ app.whenReady().then(async () => {
     return;
   }
   dashboardUrl = sentinel.dashboardUrl;
+  // พอร์ตของตัวดักจับชน (เช่น เปิด API ของโปรเจกต์อื่นที่ 8080 ไว้) -> บอกผู้ใช้ แต่แอปยังใช้งานได้
+  const sensorWarn = (sentinel.warnings || []).find((w) => w.includes('ตัวดักจับ'));
+  if (sensorWarn) setTimeout(() => notify({ title: 'ตัวดักจับไม่ได้เปิด', body: `${sensorWarn}\nแดชบอร์ดและการตรวจเว็บยังใช้ได้ตามปกติ`, silent: true }), 2000);
 
   const midnight = new Date();
   midnight.setHours(0, 0, 0, 0);

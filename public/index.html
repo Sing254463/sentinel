@@ -104,6 +104,26 @@
         <dl class="info" id="info"></dl>
       </article>
     </section>
+    <section class="card" id="scan-card">
+      <header>
+        <h2>ตรวจความปลอดภัยเว็บ</h2>
+        <span class="hint">เปิดหน้าเว็บแบบปกติ 1 ครั้ง แล้วดูว่าขาดการป้องกันอะไร — ไม่ส่งข้อมูลโจมตี ใช้กับเว็บไหนก็ได้</span>
+      </header>
+      <div class="scan-tools">
+        <form class="inline-form" id="scan-form">
+          <input id="scan-url" value="http://localhost:3000" placeholder="URL เช่น http://localhost:3000" aria-label="URL ที่จะตรวจ" required>
+          <button class="btn primary" id="scan-go">ตรวจ</button>
+        </form>
+        <label class="drop" id="zap-drop">
+          <input type="file" id="zap-file" hidden>
+          <b>นำเข้ารายงาน ZAP</b> <span class="hint">ลากไฟล์มาวาง หรือคลิกเลือก (Traditional HTML / JSON)</span>
+        </label>
+      </div>
+      <div id="scan-result"></div>
+      <h3 class="sub-h">ประวัติการตรวจ</h3>
+      <div id="scan-history"><div class="hint">ยังไม่เคยตรวจ</div></div>
+    </section>
+
     <section class="card" id="agents-card">
       <header>
         <h2>เชื่อมต่อ Server (Agent)</h2>
