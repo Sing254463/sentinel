@@ -1,0 +1,254 @@
+# 🛡️ Sentinel — ระบบเฝ้าระวังการโจมตีเว็บ
+
+ระบบฝั่ง **ป้องกัน** ที่วางไว้หน้าเว็บแอปของคุณ เพื่อ:
+
+1. **ตรวจจับการเจาะ** — SQL Injection, XSS, Path Traversal, Command Injection, Log4Shell, SSRF, SSTI, Prompt Injection (สำหรับแอป AI), บอทสแกน, Brute force, ยิงคำขอถี่, ไล่หา URL
+2. **วางกับดัก** — URL ล่อ (`/.env`, `/wp-admin`, `/phpmyadmin` …) และ **คีย์ล่อ (canary token)** ถ้าผู้บุกรุกขโมยคีย์ปลอมไปลองใช้ ระบบจะจับได้ทันที
+3. **ป้องกัน** — บล็อกคำขออันตราย และบล็อก IP อัตโนมัติเมื่อคะแนนความเสี่ยงถึงเกณฑ์
+4. **เก็บประวัติ** — บันทึกทุกเหตุการณ์ลง SQLite พร้อมหลักฐาน (ปิดบังรหัสผ่าน/โทเคนให้อัตโนมัติ)
+5. **แจ้งเตือน** — Discord, Telegram, LINE Messaging API หรือ webhook ของคุณเอง
+6. **แดชบอร์ดเว็บแบบสด** — กราฟไทม์ไลน์, ประเภทการโจมตี, IP อันตราย, ประวัติพร้อมตัวกรอง, **วิธีป้องกันของการโจมตีแต่ละแบบ (ภาษาไทย)**, จัดการบล็อก, ส่งออก CSV
+
+ไม่มี dependency ภายนอก ต้องการแค่ **Node.js 22.13 ขึ้นไป** (ใช้ `node:sqlite` ที่มีในตัว)
+
+```
+ผู้ใช้/ผู้โจมตี ──► [Sentinel :8080] ──► แอปของคุณ (:3000)
+                        │  ตรวจ · บล็อก · กับดัก
+                        ▼
+                   SQLite (data/sentinel.db) ──► แดชบอร์ด :9000  +  แจ้งเตือน Discord/Telegram/LINE
+                        ▲
+   access log (Nginx/Apache) ┘   แอปอื่นส่งเหตุการณ์ผ่าน /api/ingest ┘
+```
+
+## เริ่มต้นใช้งาน (ลองเล่นใน 1 นาที)
+
+```bash
+cd D:\Projects\sentinel
+npm start                # เปิดระบบ + แอปเดโม
+```
+
+เปิดอีกหน้าต่างหนึ่ง:
+
+```bash
+npm run simulate         # ยิงการโจมตีจำลองครบทุกแบบ 1 รอบ
+npm run simulate:live    # หรือยิงสุ่มต่อเนื่อง ไว้ดูแดชบอร์ดขยับสดๆ
+```
+
+แล้วเปิด **http://127.0.0.1:9000**
+
+> ตัวจำลองยิงได้เฉพาะ `localhost` และใช้ IP ปลอมจากช่วงที่สงวนไว้สำหรับการทดสอบ (203.0.113.x, 198.51.100.x, 192.0.2.x)
+
+## แอป Desktop (Windows)
+
+```bash
+npm install        # ครั้งแรกครั้งเดียว
+npm run app        # เปิดแอป — ครั้งแรกจะสร้างไอคอน "Sentinel" บนเดสก์ท็อปและ Start Menu ให้
+```
+
+หลังจากนั้นดับเบิลคลิกไอคอน **Sentinel** บนเดสก์ท็อปได้เลย
+
+- **หน้าต่างแดชบอร์ด** ในตัว ไม่ต้องเปิดเบราว์เซอร์ (แต่ยังเปิดผ่านเบราว์เซอร์ที่ http://127.0.0.1:9000 ได้เหมือนเดิม)
+- **แจ้งเตือนของ Windows** เมื่อพบการโจมตีระดับสูงขึ้นไป — ถ้าเกิดหลายเหตุการณ์ติดกัน จะรวบเป็นแจ้งเตือนเดียว · คลิกแจ้งเตือนเพื่อเปิดรายละเอียดเหตุการณ์นั้น
+- **กระดิ่งแจ้งเตือน** ในแดชบอร์ด เก็บรายการแจ้งเตือนย้อนหลังพร้อมจำนวนที่ยังไม่ได้อ่าน
+- **ปิดหน้าต่าง = ย่อลง system tray** ระบบยังเฝ้าระวังต่อ · คลิกขวาที่ไอคอนโล่เพื่อ: สลับโหมดบล็อก/เฝ้าดู, ตั้งระดับการแจ้งเตือน, หยุดแจ้งเตือน 1 ชั่วโมง, เปิดพร้อม Windows, ยิงทดสอบ, แก้ไฟล์ตั้งค่า
+- ไฟล์ตั้งค่าและฐานข้อมูลของแอปอยู่ที่ `%APPDATA%\Sentinel\` (แยกจาก `config.json` ในโฟลเดอร์โปรเจกต์ที่ใช้กับ `npm start`)
+
+### เรื่อง exe กับ Smart App Control
+
+`npm run dist` สร้าง `dist/Sentinel-x.y.z-portable.exe` ได้ แต่เครื่องที่เปิด **Smart App Control** ของ Windows 11 จะบล็อก exe ที่ไม่ได้เซ็นด้วยใบรับรอง
+ทางลัดที่แอปสร้างให้จึงเปิดผ่าน `electron.exe` (ซึ่งเซ็นแล้ว) แทน — หน้าตาและการทำงานเหมือนกันทุกอย่าง
+ไฟล์ portable exe ยังนำไปใช้บนเครื่องที่ไม่ได้เปิด Smart App Control ได้
+
+> ไม่แนะนำให้ปิด Smart App Control เพื่อรัน exe — บน Windows 11 ปิดแล้วจะเปิดกลับไม่ได้ถ้าไม่รีเซ็ตเครื่อง
+
+## ใช้กับแอปจริง
+
+แก้ `config.json`:
+
+```jsonc
+"sensor": {
+  "host": "0.0.0.0",                     // รับคำขอจากภายนอก
+  "port": 8080,
+  "upstream": "http://127.0.0.1:3000",   // แอปจริงของคุณ เช่น pos-system
+  "mode": "monitor",                     // แนะนำ: เริ่มจาก monitor ดูสัก 1-2 วันก่อน แล้วค่อยเปลี่ยนเป็น block
+  "trustProxy": false                    // true ถ้ามี Nginx/Cloudflare อยู่หน้า Sentinel อีกชั้น
+},
+"demoTarget": { "enabled": false },
+"simulation": { "allowSpoofedIpFromLoopback": false }
+```
+
+จากนั้นให้ผู้ใช้เข้าเว็บผ่านพอร์ตของ Sentinel (หรือชี้ Nginx/โดเมนมาที่ Sentinel) แทนที่จะเข้าแอปตรงๆ
+
+| โหมด | พฤติกรรม |
+|---|---|
+| `monitor` | บันทึก + แจ้งเตือนอย่างเดียว ไม่บล็อกอะไรเลย (ปลอดภัยสำหรับช่วงแรก) |
+| `block` | ตัดคำขอที่ระดับ `blockSeverity` ขึ้นไป + บล็อก IP อัตโนมัติเมื่อคะแนน ≥ `autoBlockScore` |
+
+## ตั้งค่าการแจ้งเตือน
+
+ใส่ช่องทางที่ต้องการใน `config.json` → `alerts` แล้วกดปุ่ม **"ทดสอบการแจ้งเตือน"** ในแดชบอร์ด
+
+| ช่องทาง | ต้องใส่ |
+|---|---|
+| Discord | `discord.webhookUrl` — Server Settings → Integrations → Webhooks |
+| Telegram | `telegram.botToken` (จาก @BotFather) + `telegram.chatId` |
+| LINE | `line.channelAccessToken` + `line.to` (userId/groupId) จาก LINE Messaging API — LINE Notify ปิดบริการแล้ว |
+| Webhook | `webhook.url` — ส่ง JSON ของเหตุการณ์ไปให้ระบบของคุณเอง |
+
+- `minSeverity` ระดับต่ำสุดที่จะแจ้ง (ค่าเริ่มต้น `high`)
+- `cooldownSec` ไม่แจ้งซ้ำสำหรับ IP + ประเภทเดิมภายในเวลานี้ (กันแจ้งเตือนรัว)
+
+## เฝ้า server โดยไม่ต้องติดตั้ง Sentinel บน server (Agent) — แนะนำ
+
+```
+[Server IIS]  sentinel-agent.ps1 ──(บรรทัด log ใหม่ ผ่านเครือข่ายบริษัท)──►  [เครื่องคุณ] Sentinel
+              อ่าน log อย่างเดียว                                           ตรวจจับ + แจ้งเตือน Windows + แดชบอร์ด
+```
+
+1. เปิดแอป Sentinel → การ์ด **"เชื่อมต่อ Server (Agent)"** (ล่างสุดของแดชบอร์ด หรือคลิกขวาที่ไอคอนโล่) → **เปิดรับข้อมูลจาก server**
+2. ดาวน์โหลด `sentinel-agent.ps1` แล้วคัดลอกไปไว้บน server
+3. คัดลอกคำสั่ง `-Test` จากแดชบอร์ดไปรันบน server (PowerShell แบบ Administrator) → ต้องขึ้น `OK - Sentinel answered`
+4. คัดลอกคำสั่ง `-Install` ไปรัน → agent จะทำงานเบื้องหลังและเริ่มเองเมื่อ server รีสตาร์ต
+
+รายละเอียด
+- agent เป็นไฟล์ PowerShell ไฟล์เดียว ใช้ได้กับ Windows Server ทุกรุ่นที่มี PowerShell 5.1 ไม่ต้องติดตั้ง Node
+- อ่าน log อย่างเดียว ไม่แก้ IIS / web.config / ไม่กระทบการ deploy ผ่าน GitLab
+- ถ้าเครื่องคุณปิดอยู่ agent จะจำตำแหน่งไว้ แล้วส่งย้อนหลังให้เมื่อเครื่องกลับมาออนไลน์
+- ถ้า agent เงียบเกิน 3 นาที เครื่องคุณจะแจ้งเตือน "ขาดการติดต่อ"
+- เครื่องคุณเปิดพอร์ต 9100 เพื่อรับข้อมูลเท่านั้น (ต้องมี API key) แดชบอร์ดยังดูได้เฉพาะเครื่องคุณ
+- **ใส่ไว้ใน repo ของเว็บได้** (เช่น `tools\sentinel-agent\sentinel-agent.ps1`) ให้ GitLab deploy ไปพร้อมเว็บ — **ห้ามใส่ใน `public\`** (Next.js เปิดให้ดาวน์โหลดได้)
+  ตอน `-Install` agent จะคัดลอกตัวเองไปไว้ที่ `C:\ProgramData\SentinelAgent\` และเก็บ config/API key/state/log ไว้ที่นั่น (จำกัดสิทธิ์ให้ Administrators/SYSTEM) — ไม่มีความลับใน Git และการ deploy ทับโฟลเดอร์เว็บไม่กระทบ agent
+- อัปเดต agent: รัน `-Install` ซ้ำจากไฟล์เวอร์ชันใหม่ (ใช้ค่าเดิม ไม่ต้องใส่ key ซ้ำ)
+- ถอนการติดตั้ง: `powershell -ExecutionPolicy Bypass -File .\sentinel-agent.ps1 -Uninstall` (ลบ task และโฟลเดอร์ ProgramData ให้)
+- ต้องมี **PowerShell 5.1** (มีในตัว Windows Server 2016 ขึ้นไป · Server 2012/2012 R2 ติดตั้ง WMF 5.1 เพิ่ม)
+
+ข้อจำกัดเหมือนโหมดอ่าน log: ไม่เห็น POST body, ช้ากว่าเหตุการณ์จริงราว 1 นาที (IIS เขียน log เป็นช่วงๆ), บล็อกไม่ได้
+
+## ติดตั้ง Sentinel บน Windows Server โดยตรง (ทางเลือก)
+
+### ขั้นที่ 1 — โหมดอ่าน log (แนะนำให้เริ่มจากตรงนี้)
+ไม่แก้ IIS, ไม่แก้ web.config, ไม่กระทบ pipeline ของ GitLab — Sentinel แค่อ่าน log ที่ IIS เขียนอยู่แล้ว
+
+1. ต้องมี **Node.js 22.13 ขึ้นไป** บน server (`node -v`) — ถ้าเว็บ Next.js ใช้ Node เวอร์ชันเก่ากว่านี้อยู่ ติดตั้งแยกไว้อีกโฟลเดอร์ได้ ไม่ต้องอัปเกรดตัวที่เว็บใช้
+2. คัดลอกโฟลเดอร์ `sentinel` ไปไว้บน server เช่น `C:\sentinel` (ไม่ต้อง `npm install` — ฝั่ง server ไม่มี dependency)
+3. หาโฟลเดอร์ log ของเว็บ: IIS Manager → เลือกเว็บ → **Logging** → ดู *Directory* แล้วต่อท้ายด้วย `W3SVC<Site ID>` (Site ID ดูได้จากหน้า Sites) ปกติคือ `C:\inetpub\logs\LogFiles\W3SVC1`
+4. แก้ `C:\sentinel\config.json`:
+   ```jsonc
+   "sensor":     { "mode": "monitor", "upstream": "" },
+   "demoTarget": { "enabled": false },
+   "simulation": { "allowSpoofedIpFromLoopback": false },
+   "logWatch":   { "files": [ { "path": "C:/inetpub/logs/LogFiles/W3SVC1", "name": "datadict" } ] },
+   "dashboard":  { "host": "0.0.0.0", "port": 9000, "token": "ตั้งรหัสยาวๆ" },
+   "alerts":     { "discord": { "webhookUrl": "..." } }
+   ```
+   ชี้ไปที่ **โฟลเดอร์** ได้เลย ระบบจะตามไฟล์ใหม่รายวัน (`u_exYYMMDD.log`) ให้เอง
+5. ลองรันด้วยมือก่อน: ดับเบิลคลิก `C:\sentinel\scripts\run-sentinel.cmd` แล้วดูผลใน `C:\sentinel\data\sentinel.log`
+   (ถ้าติดตั้ง Node 22.13+ แยกไว้ ให้ตั้ง environment variable `SENTINEL_NODE` = path ของ `node.exe` ตัวนั้น)
+6. ให้รันเองทุกครั้งที่เปิดเครื่อง (Command Prompt แบบ Administrator):
+   ```bat
+   schtasks /create /tn Sentinel /sc onstart /ru SYSTEM /tr C:\sentinel\scripts\run-sentinel.cmd
+   schtasks /run /tn Sentinel
+   ```
+7. เปิดพอร์ตแดชบอร์ด **เฉพาะเครื่องของคุณ** ใน Windows Firewall:
+   ```powershell
+   New-NetFirewallRule -DisplayName "Sentinel dashboard" -Direction Inbound -Protocol TCP -LocalPort 9000 -RemoteAddress <IP เครื่องคุณ> -Action Allow
+   ```
+   แล้วเปิด `http://<IP server>:9000/?token=...` จากเครื่องคุณ
+
+**ข้อจำกัดของโหมด log**
+- IIS ไม่บันทึก body ของ POST — ถ้าหน้าเว็บส่ง SQL/ชื่อตารางผ่าน POST (JSON) จะมองไม่เห็นส่วนนั้น (เห็นเฉพาะ URL และ query string)
+- IIS เขียน log เป็นช่วงๆ (ประมาณทุก 1 นาที) แจ้งเตือนจึงช้ากว่าเหตุการณ์จริงได้ราว 1 นาที
+- บล็อกไม่ได้ ทำได้แค่ตรวจจับ + แจ้งเตือน
+
+### ขั้นที่ 2 — วางคั่นหน้า Next.js (ถ้าต้องการเห็น POST body และบล็อกได้)
+ใช้ได้เมื่อ IIS ทำหน้าที่ reverse proxy (URL Rewrite + ARR) ไปหา `next start` เช่นที่พอร์ต 3000:
+- ตั้ง `sensor.upstream` = `http://127.0.0.1:3000`, `sensor.host` = `127.0.0.1`, `sensor.trustProxy` = `true`
+- เปลี่ยนปลายทางของ rewrite rule ใน IIS จาก `localhost:3000` เป็น `localhost:8080`
+- ⚠️ ถ้า `web.config` อยู่ใน repo และ GitLab deploy ทับทุกครั้ง ต้องแก้ใน repo ไม่ใช่แก้บน server ตรงๆ
+- ⚠️ ถ้าแอปใช้ WebSocket (เช่น Next.js dev/HMR หรือ realtime) ส่วนนั้นยังผ่าน Sentinel ไม่ได้
+- ทดสอบบน server QA ก่อนเสมอ
+
+## แหล่งข้อมูลอื่น
+
+### อ่าน access log ที่มีอยู่แล้ว (Nginx / Apache)
+
+```json
+"logWatch": {
+  "files": [
+    "C:/nginx/logs/access.log",
+    { "path": "/var/log/apache2/access.log", "name": "apache", "fromStart": true }
+  ]
+}
+```
+
+รองรับ IIS (W3C — ตรวจรูปแบบให้อัตโนมัติ, ชี้เป็นโฟลเดอร์ได้) และ combined log format (ค่าเริ่มต้นของ Nginx/Apache)
+
+### ให้แอปส่งเหตุการณ์มาเอง (`/api/ingest`)
+
+เหมาะกับกรณีที่วาง proxy ไม่ได้ หรืออยากรายงานเหตุการณ์ฝั่งแอป เช่น ล็อกอินผิด หรือเข้าหน้าที่ไม่มีสิทธิ์
+
+```js
+// ตัวอย่าง middleware ของ Express
+app.use((req, res, next) => {
+  res.on('finish', () => {
+    fetch('http://127.0.0.1:9000/api/ingest', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-api-key': process.env.SENTINEL_KEY, 'x-app-name': 'pos-system' },
+      body: JSON.stringify({
+        ip: req.ip, method: req.method, path: req.path,
+        query: new URLSearchParams(req.query).toString(),
+        headers: req.headers, status: res.statusCode,
+        body: typeof req.body === 'string' ? req.body : JSON.stringify(req.body ?? ''),
+      }),
+    }).catch(() => {});
+  });
+  next();
+});
+
+// รายงานเหตุการณ์ที่แอปรู้เอง
+fetch('http://127.0.0.1:9000/api/ingest', {
+  method: 'POST',
+  headers: { 'content-type': 'application/json', 'x-api-key': process.env.SENTINEL_KEY },
+  body: JSON.stringify({ ip, type: 'permission_denied', severity: 'high', message: 'พนักงานพยายามเปิดหน้ารายงานเงินเดือน' }),
+});
+
+// ตรวจว่า IP ถูกบล็อกไหม
+// GET /api/check-ip?ip=1.2.3.4   (header x-api-key)  →  { blocked: true, score: 140 }
+```
+
+ส่งเป็น array ได้สูงสุด 500 รายการต่อครั้ง
+
+## ความปลอดภัยของตัวระบบเอง
+
+- แดชบอร์ดผูกกับ `127.0.0.1` เป็นค่าเริ่มต้น ถ้าจะเปิดให้เครื่องอื่นเข้า **ต้องตั้ง `dashboard.token`** แล้วเข้าด้วย `http://host:9000/?token=...`
+- **เปลี่ยน `ingest.apiKey`** เป็นสตริงสุ่มยาวๆ ก่อนใช้งานจริง
+- ปิด `simulation.allowSpoofedIpFromLoopback` บน production
+- payload ของผู้โจมตีถูก escape ทุกจุดในแดชบอร์ด ส่วนรหัสผ่าน/โทเคนใน body ถูกปิดบังก่อนบันทึก
+- ไฟล์ CSV ที่ส่งออกป้องกัน formula injection ตอนเปิดใน Excel
+
+## โครงสร้างโค้ด
+
+| ไฟล์ | หน้าที่ |
+|---|---|
+| `src/sensor.js` | reverse proxy ที่ตรวจทุกคำขอ |
+| `src/detector.js` | กฎตรวจจับ (เพิ่มกฎใหม่ได้ที่อาร์เรย์ `RULES`) |
+| `src/behavior.js` | ตรวจพฤติกรรมตามเวลา: flood, brute force, 404 |
+| `src/honeypot.js` | กับดักและคีย์ล่อ |
+| `src/pipeline.js` | บันทึก → แจ้งเตือน → คะแนนความเสี่ยง → บล็อกอัตโนมัติ |
+| `src/defense.js` | คลังความรู้วิธีป้องกัน (ภาษาไทย) |
+| `src/alerts.js` | ส่งแจ้งเตือน Discord/Telegram/LINE/webhook |
+| `src/logwatch.js` | อ่าน access log แบบเรียลไทม์ |
+| `src/dashboard.js` | API + สตรีมสด (SSE) + ingest |
+| `src/server.js` | เริ่มทุกส่วน (ใช้ร่วมกันระหว่าง `npm start` และแอป desktop) |
+| `public/` | หน้าแดชบอร์ด |
+| `desktop/main.js` | แอป desktop: หน้าต่าง, system tray, แจ้งเตือน Windows, ทางลัด |
+| `scripts/make-icon.mjs` | สร้างไอคอนแอป (ไม่ใช้ library ภายนอก) |
+| `scripts/simulate.js` | ตัวจำลองการโจมตีสำหรับทดสอบบนเครื่องตัวเอง |
+
+## สิ่งที่ยังไม่รองรับ / ไอเดียต่อยอด
+
+- WebSocket upgrade ผ่าน proxy
+- HTTPS ในตัว (ตอนนี้แนะนำให้วาง Nginx/Caddy/Cloudflare ทำ TLS ไว้ข้างหน้า)
+- ให้ AI สรุปเหตุการณ์ประจำวันเป็นภาษาไทย
+- GeoIP (แสดงประเทศต้นทาง) และแผนที่
+- กฎแบบ anomaly ที่เรียนรู้จากทราฟฟิกปกติ

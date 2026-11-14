@@ -1,0 +1,56 @@
+{
+  "name": "sentinel",
+  "productName": "Sentinel",
+  "version": "0.2.0",
+  "description": "ระบบตรวจจับ บันทึกประวัติ และแจ้งเตือนการโจมตีเว็บ พร้อมแดชบอร์ดแบบเรียลไทม์",
+  "type": "module",
+  "private": true,
+  "main": "desktop/main.js",
+  "author": "Sentinel",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/index.js",
+    "app": "electron .",
+    "icon": "node scripts/make-icon.mjs",
+    "dist": "npm run icon && electron-builder --win",
+    "simulate": "node scripts/simulate.js",
+    "simulate:live": "node scripts/simulate.js --live"
+  },
+  "devDependencies": {
+    "electron": "^43.8.10",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.sentinel.desktop",
+    "productName": "Sentinel",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**",
+      "public/**",
+      "desktop/**",
+      "scripts/simulate.js",
+      "config.json",
+      "package.json",
+      "agent/**"
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "Sentinel-${version}-portable.exe"
+    }
+  }
+}

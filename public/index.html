@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sentinel</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2 4 5v6c0 5 3.4 9.6 8 11 4.6-1.4 8-6 8-11V5z' fill='%23d03b3b'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.6 8 11 4.6-1.4 8-6 8-11V5z"/></svg>
+      <span>Sentinel</span>
+      <span class="live" id="live" title="สถานะการเชื่อมต่อสด"><i></i><b>กำลังเชื่อมต่อ</b></span>
+    </div>
+    <button class="mode" id="mode" title="คลิกเพื่อสลับโหมด"></button>
+    <div class="spacer"></div>
+    <div class="seg" id="range" role="tablist" aria-label="ช่วงเวลา">
+      <button data-range="1h">1 ชม.</button>
+      <button data-range="24h" class="on">24 ชม.</button>
+      <button data-range="7d">7 วัน</button>
+      <button data-range="30d">30 วัน</button>
+    </div>
+    <div class="bell-wrap">
+      <button class="icon-btn bell" id="bell" title="การแจ้งเตือน" aria-expanded="false" aria-controls="notif">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22Zm7-6V11a7 7 0 0 0-5.5-6.84V3.5a1.5 1.5 0 0 0-3 0v.66A7 7 0 0 0 5 11v5l-2 2v1h18v-1Z"/></svg>
+        <span class="badge" id="bell-n" hidden>0</span>
+      </button>
+      <div class="notif-panel" id="notif" hidden>
+        <header><b>การแจ้งเตือน</b><span class="hint" id="notif-sub"></span><div class="spacer"></div><button class="btn small" id="notif-read">อ่านทั้งหมดแล้ว</button></header>
+        <label class="notif-os" id="notif-os" hidden><input type="checkbox" id="notif-os-cb"> แจ้งเตือนผ่าน Windows แม้ไม่ได้เปิดหน้านี้อยู่</label>
+        <ul class="notif-list" id="notif-list"></ul>
+      </div>
+    </div>
+    <button class="icon-btn" id="sound" title="เสียงแจ้งเตือน" aria-pressed="false">🔇</button>
+    <button class="icon-btn" id="theme" title="สลับธีม">◐</button>
+  </header>
+
+  <main>
+    <section class="kpis" id="kpis"></section>
+
+    <section class="grid">
+      <article class="card span2 has-chart">
+        <header><h2>ไทม์ไลน์การโจมตี</h2><div class="legend" id="legend"></div></header>
+        <div class="chart" id="timeline"></div>
+      </article>
+      <article class="card">
+        <header><h2>ประเภทการโจมตี</h2></header>
+        <div id="types" class="bars"></div>
+      </article>
+    </section>
+
+    <section class="grid">
+      <article class="card span2">
+        <header><h2>IP ที่อันตรายที่สุด</h2><span class="hint">เรียงตามคะแนนความเสี่ยงรวม</span></header>
+        <div class="table-wrap"><table class="tbl" id="topips"></table></div>
+      </article>
+      <article class="card">
+        <header><h2>ควรป้องกันอะไรก่อน</h2></header>
+        <ol class="prio" id="prio"></ol>
+      </article>
+    </section>
+
+    <section class="card">
+      <header>
+        <h2>ประวัติการโจมตี</h2>
+        <span class="hint" id="feed-count"></span>
+        <div class="spacer"></div>
+        <a class="btn ghost" id="export" href="#">ส่งออก CSV</a>
+      </header>
+      <div class="filters">
+        <select id="f-sev" aria-label="ระดับความรุนแรง">
+          <option value="">ทุกระดับ</option>
+          <option value="critical">วิกฤต</option>
+          <option value="critical,high">สูงขึ้นไป</option>
+          <option value="critical,high,medium">กลางขึ้นไป</option>
+        </select>
+        <select id="f-type" aria-label="ประเภท"><option value="">ทุกประเภท</option></select>
+        <input id="f-q" type="search" placeholder="ค้นหา IP, path, payload…" aria-label="ค้นหา">
+        <button class="btn ghost" id="f-clear">ล้างตัวกรอง</button>
+      </div>
+      <div class="table-wrap"><table class="tbl feed" id="feed"></table></div>
+      <div class="more"><button class="btn ghost" id="more" hidden>โหลดเพิ่ม</button></div>
+    </section>
+
+    <section class="grid">
+      <article class="card">
+        <header><h2>IP ที่ถูกบล็อก</h2></header>
+        <form class="inline-form" id="block-form">
+          <input name="ip" placeholder="IP เช่น 203.0.113.5" required aria-label="IP">
+          <select name="minutes" aria-label="ระยะเวลา">
+            <option value="60">1 ชั่วโมง</option>
+            <option value="1440">1 วัน</option>
+            <option value="10080">7 วัน</option>
+            <option value="">ถาวร</option>
+          </select>
+          <button class="btn danger">บล็อก</button>
+        </form>
+        <ul class="blocks" id="blocks"></ul>
+      </article>
+      <article class="card span2">
+        <header><h2>สถานะระบบ</h2><div class="spacer"></div><button class="btn ghost" id="test-alert">ทดสอบการแจ้งเตือน</button></header>
+        <dl class="info" id="info"></dl>
+      </article>
+    </section>
+    <section class="card" id="agents-card">
+      <header>
+        <h2>เชื่อมต่อ Server (Agent)</h2>
+        <span class="hint">ให้ server ส่ง log ของ IIS กลับมาตรวจที่เครื่องนี้ โดยไม่ต้องติดตั้ง Sentinel บน server</span>
+        <div class="spacer"></div>
+        <button class="btn" id="collector-toggle" hidden></button>
+      </header>
+      <div id="agents-body"><div class="empty">กำลังโหลด…</div></div>
+    </section>
+  </main>
+
+  <div class="scrim" id="scrim" hidden></div>
+  <aside class="drawer" id="drawer" aria-hidden="true">
+    <header><h2 id="d-title">รายละเอียด</h2><button class="icon-btn" id="d-close" aria-label="ปิด">✕</button></header>
+    <div class="drawer-body" id="d-body"></div>
+  </aside>
+
+  <div class="tooltip" id="tip" role="tooltip" hidden></div>
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

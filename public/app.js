@@ -1,0 +1,953 @@
+'use strict';
+/* Sentinel dashboard — vanilla JS, ไม่มี dependency
+   ข้อมูลทุกชิ้นที่มาจากคำขอของผู้โจมตีถูก escape ก่อนแสดงเสมอ (payload XSS จะไม่ทำงานในแดชบอร์ด) */
+
+const $ = (s, r = document) => r.querySelector(s);
+const SEV = ['critical', 'high', 'medium', 'low'];
+const SEV_TH = { critical: 'วิกฤต', high: 'สูง', medium: 'กลาง', low: 'ต่ำ' };
+const ACT_TH = { blocked: 'บล็อก', logged: 'บันทึก', honeypot: 'กับดัก', allowed: 'ผ่าน' };
+const RANGE_TH = { '1h': '1 ชั่วโมง', '24h': '24 ชั่วโมง', '7d': '7 วัน', '30d': '30 วัน' };
+
+// เปิดอยู่ในแอป desktop (Electron) หรือไม่ — ถ้าใช่ ตัวแอปจะส่งแจ้งเตือน Windows เอง
+const IS_APP = new URLSearchParams(location.search).has('app') || navigator.userAgent.includes('Electron');
+
+const state = {
+  notifs: [],
+  lastSeen: 0,
+  osNotify: false,
+  range: '24h',
+  defense: {},
+  info: null,
+  feed: [],
+  feedTotal: 0,
+  overview: null,
+  token: '',
+  sound: false,
+};
+
+/* ---------- utils ---------- */
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const nf = new Intl.NumberFormat('th-TH');
+const fmtN = (n) => nf.format(n || 0);
+const label = (type) => state.defense[type]?.label || type;
+const sevBadge = (s) => `<span class="sev ${esc(s)}">${esc(SEV_TH[s] || s)}</span>`;
+const actBadge = (a) => `<span class="act ${esc(a)}">${esc(ACT_TH[a] || a || '-')}</span>`;
+
+function ago(ts) {
+  const s = Math.max(0, Math.round((Date.now() - ts) / 1000));
+  if (s < 60) return `${s} วิ.ที่แล้ว`;
+  if (s < 3600) return `${Math.floor(s / 60)} นาทีที่แล้ว`;
+  if (s < 86400) return `${Math.floor(s / 3600)} ชม.ที่แล้ว`;
+  return `${Math.floor(s / 86400)} วันที่แล้ว`;
+}
+const fullTime = (ts) => new Date(ts).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'medium' });
+
+function storage(fn) {
+  try {
+    return fn();
+  } catch {
+    return null;
+  }
+}
+
+async function api(path, opts = {}) {
+  const headers = { ...(opts.headers || {}) };
+  if (state.token) headers['x-sentinel-token'] = state.token;
+  if (opts.body && typeof opts.body !== 'string') {
+    headers['content-type'] = 'application/json';
+    opts.body = JSON.stringify(opts.body);
+  }
+  const res = await fetch(path, { ...opts, headers });
+  if (res.status === 401) {
+    const t = prompt('แดชบอร์ดนี้ตั้งรหัสผ่าน (dashboard.token) ไว้ กรุณากรอก:');
+    if (t) {
+      state.token = t;
+      storage(() => sessionStorage.setItem('sentinel-token', t));
+      return api(path, opts);
+    }
+  }
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
+  return res.json();
+}
+
+/* ---------- tooltip ---------- */
+const tip = $('#tip');
+function showTip(html, x, y) {
+  tip.innerHTML = html;
+  tip.hidden = false;
+  const r = tip.getBoundingClientRect();
+  let left = x + 14;
+  let top = y + 14;
+  if (left + r.width > innerWidth - 8) left = x - r.width - 14;
+  if (top + r.height > innerHeight - 8) top = y - r.height - 14;
+  tip.style.left = `${Math.max(8, left)}px`;
+  tip.style.top = `${Math.max(8, top)}px`;
+}
+const hideTip = () => (tip.hidden = true);
+
+/* ---------- KPI ---------- */
+function renderKpis(o) {
+  const k = o.kpi;
+  const pct = o.traffic ? ((k.events / o.traffic) * 100).toFixed(1) : '0';
+  const tiles = [
+    ['เหตุการณ์ทั้งหมด', fmtN(k.events), `ใน ${RANGE_TH[state.range]}`],
+    ['ระดับสูง / วิกฤต', fmtN(k.severe), `วิกฤต ${fmtN(k.critical)}`, 'var(--sev-critical)'],
+    ['IP ที่โจมตี', fmtN(k.ips), 'ไม่ซ้ำกัน'],
+    ['ติดกับดัก', fmtN(k.honeypot), 'honeypot + คีย์ล่อ', 'var(--sev-medium)'],
+    ['ถูกบล็อก', fmtN(o.activeBlocks), `IP ที่บล็อกอยู่ · ปฏิเสธไป ${fmtN(o.blockedRequests)} คำขอ`],
+    ['คำขอทั้งหมด', fmtN(o.traffic), `น่าสงสัย ${pct}%`],
+  ];
+  $('#kpis').innerHTML = tiles
+    .map(
+      ([l, v, s, c]) =>
+        `<div class="kpi"><div class="label">${c ? `<span class="dot" style="background:${c}"></span>` : ''}${l}</div><div class="value">${v}</div><div class="sub">${s}</div></div>`,
+    )
+    .join('');
+}
+
+/* ---------- timeline (stacked bars by severity) ---------- */
+function tickLabel(ts) {
+  const d = new Date(ts);
+  if (state.range === '1h' || state.range === '24h') return d.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
+  if (state.range === '7d') return d.toLocaleDateString('th-TH', { day: 'numeric', month: 'short' }) + (d.getHours() ? ` ${String(d.getHours()).padStart(2, '0')}น.` : '');
+  return d.toLocaleDateString('th-TH', { day: 'numeric', month: 'short' });
+}
+
+function niceMax(v) {
+  if (v <= 4) return 4;
+  const p = Math.pow(10, Math.floor(Math.log10(v)));
+  for (const m of [1, 2, 2.5, 5, 10]) if (m * p >= v) return m * p;
+  return 10 * p;
+}
+
+function topRoundedRect(x, y, w, h, r) {
+  r = Math.min(r, w / 2, h);
+  return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`;
+}
+
+function renderTimeline(o) {
+  const el = $('#timeline');
+  $('#legend').innerHTML = SEV.map((s) => sevBadge(s)).join('');
+  const first = Math.floor(o.since / o.bucket);
+  const last = Math.floor(o.now / o.bucket);
+  const buckets = [];
+  for (let b = first; b <= last; b++) buckets.push({ b, ts: b * o.bucket, critical: 0, high: 0, medium: 0, low: 0, total: 0 });
+  const idx = new Map(buckets.map((x) => [x.b, x]));
+  for (const r of o.timeline) {
+    const x = idx.get(r.b);
+    if (x) {
+      x[r.severity] = (x[r.severity] || 0) + r.n;
+      x.total += r.n;
+    }
+  }
+  const maxV = Math.max(0, ...buckets.map((b) => b.total));
+  if (!maxV) {
+    el.innerHTML = `<div class="empty">ยังไม่พบการโจมตีในช่วง ${RANGE_TH[state.range]} 🎉<br>ลองรัน <code>npm run simulate</code> เพื่อทดสอบระบบ</div>`;
+    return;
+  }
+
+  const W = el.clientWidth || 800;
+  const H = el.clientHeight || 240;
+  const pad = { l: 36, r: 6, t: 8, b: 24 };
+  const iw = W - pad.l - pad.r;
+  const ih = H - pad.t - pad.b;
+  const yMax = niceMax(maxV);
+  const slot = iw / buckets.length;
+  const bw = Math.max(2, Math.min(28, slot * 0.7));
+  const y = (v) => pad.t + ih - (v / yMax) * ih;
+
+  let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="กราฟจำนวนเหตุการณ์ตามช่วงเวลา แยกตามความรุนแรง">`;
+  for (let i = 0; i <= 4; i++) {
+    const v = (yMax / 4) * i;
+    const yy = Math.round(y(v)) + 0.5;
+    svg += `<line class="${i ? 'gridline' : 'baseline'}" x1="${pad.l}" x2="${W - pad.r}" y1="${yy}" y2="${yy}"/>`;
+    svg += `<text class="tick" x="${pad.l - 8}" y="${yy + 4}" text-anchor="end">${fmtN(v)}</text>`;
+  }
+  const every = Math.ceil(buckets.length / Math.max(2, Math.floor(iw / 70)));
+  buckets.forEach((bk, i) => {
+    const cx = pad.l + slot * i + slot / 2;
+    const x0 = cx - bw / 2;
+    let acc = 0;
+    const segs = SEV.filter((s) => bk[s] > 0);
+    segs.forEach((s, j) => {
+      const y1 = y(acc + bk[s]);
+      const y0 = y(acc);
+      const gap = j > 0 ? 2 : 0; // 2px ช่องว่างระหว่างชั้น
+      const h = Math.max(1, y0 - y1 - gap);
+      const color = `var(--sev-${s})`;
+      if (j === segs.length - 1) svg += `<path d="${topRoundedRect(x0, y1, bw, h, 4)}" fill="${color}"/>`;
+      else svg += `<rect x="${x0}" y="${y1}" width="${bw}" height="${h}" fill="${color}"/>`;
+      acc += bk[s];
+    });
+    if (i % every === 0) svg += `<text class="tick" x="${cx}" y="${H - 6}" text-anchor="middle">${esc(tickLabel(bk.ts))}</text>`;
+    svg += `<rect class="hit" data-i="${i}" x="${pad.l + slot * i}" y="${pad.t}" width="${slot}" height="${ih}"/>`;
+  });
+  svg += '</svg>';
+  el.innerHTML = svg;
+
+  el.querySelectorAll('.hit').forEach((r) => {
+    const bk = buckets[+r.dataset.i];
+    const html = () =>
+      `<div class="t-title">${esc(fullTime(bk.ts))}</div>` +
+      SEV.map((s) => `<div class="t-row">${sevBadge(s)}<b>${fmtN(bk[s])}</b></div>`).join('') +
+      `<div class="t-row" style="margin-top:4px;border-top:1px solid var(--border);padding-top:4px"><span>รวม</span><b>${fmtN(bk.total)}</b></div>`;
+    r.addEventListener('mousemove', (e) => showTip(html(), e.clientX, e.clientY));
+    r.addEventListener('mouseleave', hideTip);
+  });
+}
+
+/* ---------- attack types ---------- */
+function renderTypes(o) {
+  const el = $('#types');
+  if (!o.types.length) {
+    el.innerHTML = '<div class="empty">ไม่มีข้อมูล</div>';
+    return;
+  }
+  const max = Math.max(...o.types.map((t) => t.n));
+  const total = o.types.reduce((a, t) => a + t.n, 0);
+  el.innerHTML = o.types
+    .slice(0, 10)
+    .map(
+      (t) => `<div class="bar-row" data-type="${esc(t.type)}" data-n="${t.n}" data-ips="${t.ips}">
+        <span class="name">${esc(label(t.type))}</span><span class="n">${fmtN(t.n)}</span>
+        <div class="track"><div class="fill" style="width:${(t.n / max) * 100}%"></div></div></div>`,
+    )
+    .join('');
+  el.querySelectorAll('.bar-row').forEach((row) => {
+    row.addEventListener('mousemove', (e) =>
+      showTip(
+        `<div class="t-title">${esc(label(row.dataset.type))}</div><div class="t-row"><span>จำนวน</span><b>${fmtN(+row.dataset.n)} (${((+row.dataset.n / total) * 100).toFixed(1)}%)</b></div><div class="t-row"><span>จาก IP</span><b>${fmtN(+row.dataset.ips)}</b></div><div class="hint" style="margin-top:4px">คลิกเพื่อกรองประวัติ</div>`,
+        e.clientX,
+        e.clientY,
+      ),
+    );
+    row.addEventListener('mouseleave', hideTip);
+    row.addEventListener('click', () => {
+      $('#f-type').value = row.dataset.type;
+      loadFeed();
+      $('#feed').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+  });
+}
+
+/* ---------- top IPs ---------- */
+function renderTopIps(o) {
+  const el = $('#topips');
+  if (!o.topIps.length) {
+    el.innerHTML = '<tbody><tr><td class="empty">ไม่มีข้อมูล</td></tr></tbody>';
+    return;
+  }
+  const blocked = new Set((state.blocks || []).map((b) => b.ip));
+  el.innerHTML =
+    '<thead><tr><th>IP</th><th>ระดับสูงสุด</th><th class="num">ครั้ง</th><th class="num">คะแนน</th><th class="hide-sm">ประเภท</th><th class="hide-sm">ล่าสุด</th><th></th></tr></thead><tbody>' +
+    o.topIps
+      .map((r) => {
+        const sev = ['', 'low', 'medium', 'high', 'critical'][r.maxSev];
+        const types = String(r.types || '').split(',').slice(0, 3);
+        return `<tr data-ip="${esc(r.ip)}">
+          <td class="mono">${esc(r.ip)}</td><td>${sevBadge(sev)}</td><td class="num">${fmtN(r.n)}</td><td class="num">${fmtN(r.score)}</td>
+          <td class="hide-sm"><div class="chips">${types.map((t) => `<span class="chip">${esc(label(t))}</span>`).join('')}</div></td>
+          <td class="time hide-sm">${ago(r.last)}</td>
+          <td class="num">${blocked.has(r.ip) ? '<span class="act blocked">บล็อกอยู่</span>' : `<button class="btn small" data-block="${esc(r.ip)}">บล็อก</button>`}</td></tr>`;
+      })
+      .join('') +
+    '</tbody>';
+}
+
+/* ---------- priorities ---------- */
+function renderPrio(o) {
+  const el = $('#prio');
+  const list = [...o.types].sort((a, b) => b.score - a.score).slice(0, 5);
+  if (!list.length) {
+    el.innerHTML = '<li class="empty" style="display:block">ยังไม่มีอะไรต้องรีบแก้</li>';
+    return;
+  }
+  el.innerHTML = list
+    .map((t) => {
+      const d = state.defense[t.type];
+      return `<li data-type="${esc(t.type)}" style="cursor:pointer"><div class="p-head"><b>${esc(label(t.type))}</b><span class="hint">${fmtN(t.n)} ครั้ง · ${fmtN(t.ips)} IP</span></div>
+        <div class="p-tip">${esc(d?.defend?.[0] || 'ตรวจสอบรายละเอียดเหตุการณ์')}</div></li>`;
+    })
+    .join('');
+}
+
+/* ---------- feed ---------- */
+// แสดง URL แบบอ่านออก (decode แล้ว) — ยังคง escape ก่อนแสดงผลเสมอ
+function readable(s) {
+  try {
+    return decodeURIComponent(String(s).replace(/\+/g, ' '));
+  } catch {
+    return String(s);
+  }
+}
+
+function feedRow(e, isNew = false) {
+  const req = readable(`${e.path || ''}${e.query ? '?' + e.query : ''}`);
+  return `<tr data-id="${e.id}" class="${isNew ? 'new' : ''}">
+    <td class="time" title="${esc(fullTime(e.ts))}">${esc(new Date(e.ts).toLocaleTimeString('th-TH'))}<div class="hint hide-sm">${esc(new Date(e.ts).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' }))}</div></td>
+    <td>${sevBadge(e.severity)}</td>
+    <td>${esc(label(e.type))}</td>
+    <td class="mono">${esc(e.ip)}</td>
+    <td class="path mono hide-sm" title="${esc(req)}"><span class="muted">${esc(e.method || '')}</span> ${esc(req) || '<span class="muted">-</span>'}</td>
+    <td>${actBadge(e.action)}</td>
+    <td class="hide-sm muted">${esc(e.source || '')}</td></tr>`;
+}
+
+function renderFeed() {
+  const el = $('#feed');
+  $('#feed-count').textContent = `${fmtN(state.feedTotal)} รายการ`;
+  if (!state.feed.length) {
+    el.innerHTML = '<tbody><tr><td class="empty">ไม่พบเหตุการณ์ตามเงื่อนไข</td></tr></tbody>';
+    $('#more').hidden = true;
+    return;
+  }
+  el.innerHTML =
+    '<thead><tr><th>เวลา</th><th>ระดับ</th><th>ประเภท</th><th>IP</th><th class="hide-sm">คำขอ</th><th>ผลลัพธ์</th><th class="hide-sm">แหล่ง</th></tr></thead><tbody>' +
+    state.feed.map((e) => feedRow(e)).join('') +
+    '</tbody>';
+  $('#more').hidden = state.feed.length >= state.feedTotal;
+}
+
+function filters() {
+  return { severity: $('#f-sev').value, type: $('#f-type').value, q: $('#f-q').value.trim() };
+}
+
+function matchesFilters(e) {
+  const f = filters();
+  if (f.severity && !f.severity.split(',').includes(e.severity)) return false;
+  if (f.type && e.type !== f.type) return false;
+  if (f.q) {
+    const hay = [e.ip, e.path, e.query, e.ua, e.evidence].join(' ').toLowerCase();
+    if (!hay.includes(f.q.toLowerCase())) return false;
+  }
+  return true;
+}
+
+async function loadFeed(append = false) {
+  const f = filters();
+  const qs = new URLSearchParams({ range: state.range, limit: 50, offset: append ? state.feed.length : 0 });
+  for (const [k, v] of Object.entries(f)) if (v) qs.set(k, v);
+  const r = await api(`/api/events?${qs}`);
+  state.feed = append ? state.feed.concat(r.rows) : r.rows;
+  state.feedTotal = r.total;
+  renderFeed();
+}
+
+/* ---------- type filter options ---------- */
+function renderTypeOptions() {
+  const sel = $('#f-type');
+  const cur = sel.value;
+  sel.innerHTML = '<option value="">ทุกประเภท</option>' + Object.entries(state.defense).map(([k, d]) => `<option value="${esc(k)}">${esc(d.label)}</option>`).join('');
+  sel.value = cur;
+}
+
+/* ---------- blocks ---------- */
+async function loadBlocks() {
+  state.blocks = await api('/api/blocks');
+  const el = $('#blocks');
+  if (!state.blocks.length) {
+    el.innerHTML = '<li class="empty" style="display:block;border:0">ยังไม่มี IP ที่ถูกบล็อก</li>';
+    return;
+  }
+  el.innerHTML = state.blocks
+    .map(
+      (b) => `<li><span class="ip mono">${esc(b.ip)} ${b.auto ? '<span class="chip">อัตโนมัติ</span>' : ''}</span>
+      <button class="btn small" data-unblock="${esc(b.ip)}">ปลดบล็อก</button>
+      <span class="why">${esc(b.reason || '')} · ${b.expires ? 'ถึง ' + esc(new Date(b.expires).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' })) : 'ถาวร'}</span></li>`,
+    )
+    .join('');
+}
+
+async function blockIp(ip, minutes = 60, reason) {
+  await api('/api/blocks', { method: 'POST', body: { ip, minutes, reason } });
+  toast({ title: `บล็อก ${ip} แล้ว`, body: minutes ? `${minutes} นาที` : 'ถาวร', color: 'var(--sev-critical)' });
+  await Promise.all([loadBlocks(), loadOverview()]);
+}
+
+/* ---------- info ---------- */
+function renderInfo() {
+  const i = state.info;
+  if (!i) return;
+  $('#mode').innerHTML =
+    i.mode === 'block'
+      ? `<span class="dot" style="background:var(--good)"></span>โหมด: <b>บล็อกอัตโนมัติ</b>`
+      : `<span class="dot" style="background:var(--sev-medium)"></span>โหมด: <b>เฝ้าดูอย่างเดียว</b>`;
+  const traps = i.honeypot.flatMap((t) => t.paths).slice(0, 12);
+  const rows = [
+    ['ตัวดักจับ', `<span class="mono">${esc(i.sensor)}</span> → <span class="mono">${esc(i.upstream || '-')}</span>`],
+    ['โหมด', i.mode === 'block' ? `บล็อกคำขอระดับ${esc(SEV_TH[i.blockSeverity])}ขึ้นไป · บล็อก IP อัตโนมัติเมื่อคะแนน ≥ ${i.autoBlockScore} (${i.autoBlockMinutes} นาที)` : 'บันทึกและแจ้งเตือนอย่างเดียว ไม่บล็อก'],
+    ['แจ้งเตือน', i.alertChannels.length ? `${esc(i.alertChannels.join(', '))} · ระดับ${esc(SEV_TH[i.alertMinSeverity])}ขึ้นไป · ส่งแล้ว ${fmtN(i.alertsSent)} ครั้ง${i.alertErrors ? ` · ผิดพลาด ${fmtN(i.alertErrors)}` : ''}` : '<span class="muted">ยังไม่ได้ตั้งค่า — ใส่ Discord / Telegram / LINE ใน config.json</span>'],
+    ['กับดัก', traps.length ? `<div class="chips">${traps.map((p) => `<span class="chip mono">${esc(p)}</span>`).join('')}</div>` : '<span class="muted">ปิดอยู่</span>'],
+    ['ไฟล์ log ที่เฝ้าดู', i.logFiles.length ? i.logFiles.map((f) => `<span class="mono">${esc(f)}</span>`).join('<br>') : '<span class="muted">ไม่มี</span>'],
+    ['ทำงานมาแล้ว', ago(i.startedAt).replace('ที่แล้ว', '')],
+  ];
+  $('#info').innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
+}
+
+/* ---------- เชื่อมต่อ server (agent) ---------- */
+let collector = null;
+let chosenIp = storage(() => localStorage.getItem('sentinel-collector-ip')) || '';
+
+async function loadCollector() {
+  collector = await api('/api/collector');
+  renderCollector();
+}
+
+function psQuote(s) {
+  return `'${String(s).replace(/'/g, "''")}'`;
+}
+
+function renderCollector() {
+  const c = collector;
+  if (!c) return;
+  const btn = $('#collector-toggle');
+  btn.hidden = false;
+  btn.textContent = c.enabled ? 'ปิดการรับข้อมูล' : 'เปิดรับข้อมูลจาก server';
+  btn.className = c.enabled ? 'btn' : 'btn danger';
+  const body = $('#agents-body');
+
+  const agentsTable = c.agents.length
+    ? `<div class="table-wrap"><table class="tbl" style="margin-top:6px">
+        <thead><tr><th>ชื่อ</th><th>สถานะ</th><th class="hide-sm">เครื่อง</th><th class="hide-sm">IP</th><th>ติดต่อล่าสุด</th><th class="num">log ที่ได้รับ</th><th></th></tr></thead><tbody>
+        ${c.agents
+          .map(
+            (a) => `<tr style="cursor:default"><td><b>${esc(a.name)}</b><div class="hint hide-sm mono">${esc(a.status?.file || a.status?.logDir || '')}</div></td>
+            <td>${a.online ? '<span class="status-on">● ออนไลน์</span>' : '<span class="status-off">● ขาดการติดต่อ</span>'}</td>
+            <td class="hide-sm">${esc(a.host)}</td><td class="hide-sm mono">${esc(a.ip)}</td>
+            <td class="time">${ago(a.lastSeen)}</td><td class="num">${fmtN(a.linesTotal)} บรรทัด</td>
+            <td class="num"><button class="btn small" data-remove-agent="${esc(a.name)}">ลบ</button></td></tr>`,
+          )
+          .join('')}</tbody></table></div>`
+    : '';
+
+  if (!c.enabled) {
+    body.innerHTML = `<p style="margin:0 0 10px">เมื่อเปิด เครื่องนี้จะรอรับ log จาก server ที่พอร์ต <b>${c.port}</b> (ต้องมี API key ถึงจะส่งได้) — แดชบอร์ดยังเปิดดูได้เฉพาะเครื่องนี้เหมือนเดิม</p>${agentsTable}`;
+    return;
+  }
+
+  const addrs = c.addresses;
+  if (!addrs.some((a) => a.address === chosenIp)) chosenIp = (addrs.find((a) => /^(192\.168|10\.|172\.(1[6-9]|2\d|3[01]))\./.test(a.address) && !/vEthernet|WSL|VirtualBox|VMware/i.test(a.iface)) || addrs[0] || {}).address || '';
+  const url = `http://${chosenIp || '<IP เครื่องนี้>'}:${c.port}`;
+  const base = `powershell -ExecutionPolicy Bypass -File .\\sentinel-agent.ps1 -Collector ${url} -ApiKey ${psQuote(c.apiKey)}`;
+  const cmdTest = `${base} -Test`;
+  const cmdInstall = `${base} -Install`;
+  const fw = `New-NetFirewallRule -DisplayName "Sentinel collector" -Direction Inbound -Protocol TCP -LocalPort ${c.port} -RemoteAddress <IP ของ server> -Action Allow`;
+
+  body.innerHTML = `
+    <p style="margin:0 0 14px">${c.listening ? `<span class="status-on">● กำลังรอรับข้อมูลที่พอร์ต ${c.port}</span>` : `<span class="status-off">● เปิดพอร์ต ${c.port} ไม่ได้${c.error ? ': ' + esc(c.error) : ''}</span>`}</p>
+    <ol class="steps">
+      <li><span class="s-title">ดาวน์โหลด agent แล้วคัดลอกไปไว้บน server</span>
+        <span class="s-note">เป็นไฟล์ PowerShell ไฟล์เดียว อ่าน log ของ IIS อย่างเดียว ไม่แก้ไขอะไรบน server · ใส่ไว้ใน repo ของเว็บให้ deploy ไปพร้อมกันก็ได้ (เช่น <span class="mono">tools\\sentinel-agent\\</span>) <b>แต่ห้ามใส่ใน public\\</b> · ตอนติดตั้ง agent จะย้ายตัวเองไปไว้ที่ <span class="mono">C:\\ProgramData\\SentinelAgent\\</span></span>
+        <div><a class="btn" href="/agent/sentinel-agent.ps1" download="sentinel-agent.ps1">⬇ ดาวน์โหลด sentinel-agent.ps1</a></div></li>
+      <li><span class="s-title">เลือก IP ของเครื่องนี้ที่ server มองเห็น</span>
+        <span class="s-note">ปกติคือ IP วง Wi-Fi/LAN ของบริษัท (มักขึ้นต้นด้วย 192.168. หรือ 10.)</span>
+        <div><select id="collector-ip">${addrs.map((a) => `<option value="${esc(a.address)}" ${a.address === chosenIp ? 'selected' : ''}>${esc(a.address)} — ${esc(a.iface)}</option>`).join('') || '<option>ไม่พบ IP</option>'}</select></div></li>
+      <li><span class="s-title">บน server: เปิด PowerShell (Run as Administrator) ในโฟลเดอร์ที่วางไฟล์ แล้วทดสอบการเชื่อมต่อ</span>
+        <span class="s-note">ควรขึ้น <b>OK - Sentinel answered</b></span>
+        <div class="cmd"><pre class="code mono">${esc(cmdTest)}</pre><button class="btn small" data-copy="${esc(cmdTest)}">คัดลอก</button></div></li>
+      <li><span class="s-title">ติดตั้งให้ทำงานตลอด (เริ่มเองเมื่อ server รีสตาร์ต)</span>
+        <span class="s-note">ถ้า server มีหลายเว็บ agent จะถามให้ระบุ <span class="mono">-Site "ชื่อเว็บ"</span> · ถอนการติดตั้งด้วย <span class="mono">-Uninstall</span></span>
+        <div class="cmd"><pre class="code mono">${esc(cmdInstall)}</pre><button class="btn small" data-copy="${esc(cmdInstall)}">คัดลอก</button></div></li>
+    </ol>
+    <div class="callout"><b>ถ้าขั้นที่ 3 ไม่ผ่าน</b> — ส่วนใหญ่เป็นที่ Windows Firewall ของ <b>เครื่องนี้</b> (ตอนเปิดรับข้อมูลครั้งแรก Windows อาจถามให้อนุญาต ให้เลือก <i>Private networks</i>)
+      หรือเพิ่มกฎเอง (PowerShell แบบ Administrator บนเครื่องนี้):
+      <div class="cmd" style="margin-top:6px"><pre class="code mono">${esc(fw)}</pre><button class="btn small" data-copy="${esc(fw)}">คัดลอก</button></div>
+      และเครือข่ายของบริษัทต้องยอมให้ server ติดต่อกลับมาที่เครื่องนี้ได้ · IP ของเครื่องนี้อาจเปลี่ยนเมื่อต่อ Wi-Fi ใหม่ ถ้าเปลี่ยนให้รัน -Install ซ้ำด้วย IP ใหม่</div>
+    <h3 style="margin:16px 0 4px;font-size:13px">Server ที่เชื่อมต่อแล้ว</h3>
+    ${agentsTable || '<div class="hint">ยังไม่มี — ทำตามขั้นตอนด้านบน แล้ว server จะขึ้นที่นี่</div>'}`;
+
+  $('#collector-ip')?.addEventListener('change', (e) => {
+    chosenIp = e.target.value;
+    storage(() => localStorage.setItem('sentinel-collector-ip', chosenIp));
+    renderCollector();
+  });
+}
+
+$('#collector-toggle').addEventListener('click', async () => {
+  const enable = !collector?.enabled;
+  collector = await api('/api/collector', { method: 'POST', body: { enabled: enable } });
+  renderCollector();
+  toast({ title: enable ? 'เปิดรับข้อมูลจาก server แล้ว' : 'ปิดการรับข้อมูลจาก server แล้ว', color: 'var(--accent)' });
+});
+
+$('#agents-body').addEventListener('click', async (e) => {
+  const cp = e.target.closest('[data-copy]');
+  if (cp) {
+    try {
+      await navigator.clipboard.writeText(cp.dataset.copy);
+      cp.textContent = 'คัดลอกแล้ว ✓';
+      setTimeout(() => (cp.textContent = 'คัดลอก'), 1500);
+    } catch {
+      toast({ title: 'คัดลอกไม่สำเร็จ', body: 'เลือกข้อความแล้วกด Ctrl+C แทน' });
+    }
+    return;
+  }
+  const rm = e.target.closest('[data-remove-agent]');
+  if (rm && confirm(`ลบ "${rm.dataset.removeAgent}" ออกจากรายการ?\n(ถ้า agent ยังทำงานอยู่ จะกลับมาขึ้นใหม่เมื่อส่งข้อมูลครั้งถัดไป)`)) {
+    await api(`/api/agents/${encodeURIComponent(rm.dataset.removeAgent)}`, { method: 'DELETE' });
+    loadCollector();
+  }
+});
+
+/* ---------- overview ---------- */
+async function loadOverview() {
+  const o = await api(`/api/overview?range=${state.range}`);
+  state.overview = o;
+  renderKpis(o);
+  renderTypes(o);
+  renderTopIps(o);
+  renderPrio(o);
+  renderTimeline(o); // วาดหลังสุด เพื่อให้ความสูงของการ์ดคงที่ก่อน
+}
+
+let ovTimer = null;
+function scheduleOverview() {
+  if (ovTimer) return;
+  ovTimer = setTimeout(() => {
+    ovTimer = null;
+    loadOverview().catch(() => {});
+  }, 1500);
+}
+
+/* ---------- drawer ---------- */
+async function openEvent(id) {
+  const { event: e, defense: d, blocked, ipScore } = await api(`/api/events/${id}`);
+  $('#d-title').innerHTML = `${sevBadge(e.severity)} &nbsp;${esc(label(e.type))}`;
+  const rawReq = `${e.method || ''} ${e.path || ''}${e.query ? '?' + e.query : ''}`.trim();
+  const decoded = readable(rawReq);
+  const req = decoded === rawReq ? rawReq : `${decoded}\n\n— ต้นฉบับ (encoded) —\n${rawReq}`;
+  const headers = Object.entries(e.headers || {})
+    .map(([k, v]) => `${k}: ${v}`)
+    .join('\n');
+  $('#d-body').innerHTML = `
+    <dl class="kv">
+      <dt>เวลา</dt><dd>${esc(fullTime(e.ts))} <span class="hint">(${ago(e.ts)})</span></dd>
+      <dt>IP</dt><dd class="mono">${esc(e.ip)} <span class="hint">คะแนนความเสี่ยงตอนนี้ ${fmtN(ipScore)}</span></dd>
+      <dt>ผลลัพธ์</dt><dd>${actBadge(e.action)} ${e.status ? `<span class="hint">HTTP ${e.status}</span>` : ''}</dd>
+      <dt>แหล่งข้อมูล</dt><dd>${esc(e.source || '-')}</dd>
+      <dt>กฎที่ตรง</dt><dd><div class="chips">${(e.rules || []).map((r) => `<span class="chip mono">${esc(r.rule)}</span>`).join('') || '-'}</div></dd>
+    </dl>
+    <div class="row-actions">
+      ${blocked ? `<button class="btn" data-unblock="${esc(e.ip)}">ปลดบล็อก ${esc(e.ip)}</button>` : `<button class="btn danger" data-block="${esc(e.ip)}">บล็อก ${esc(e.ip)} 1 วัน</button>`}
+      <button class="btn" data-filter-ip="${esc(e.ip)}">ดูทุกเหตุการณ์จาก IP นี้</button>
+    </div>
+    <div><h3>คำขอ</h3><pre class="code">${esc(req) || '-'}</pre></div>
+    <div><h3>หลักฐาน (ส่วนที่ตรงกับกฎ)</h3><pre class="code">${esc(e.evidence || '-')}</pre></div>
+    ${e.body ? `<div><h3>Body (ปิดบังรหัสผ่าน/โทเคนแล้ว)</h3><pre class="code">${esc(e.body)}</pre></div>` : ''}
+    <div><h3>Headers</h3><pre class="code">${esc(headers || '-')}</pre></div>
+    <div class="defense">
+      <h3>🛡️ วิธีป้องกัน: ${esc(d.label)}</h3>
+      <div>${esc(d.what)}</div>
+      ${d.impact ? `<div style="margin-top:6px"><b>ผลกระทบ:</b> ${esc(d.impact)}</div>` : ''}
+      ${d.defend?.length ? `<ul>${d.defend.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+      ${d.refs?.length ? `<div style="margin-top:6px">${d.refs.map((r) => `<a href="${esc(r)}" target="_blank" rel="noopener noreferrer">${esc(r)}</a>`).join('<br>')}</div>` : ''}
+    </div>`;
+  $('#drawer').classList.add('open');
+  $('#drawer').setAttribute('aria-hidden', 'false');
+  $('#scrim').hidden = false;
+}
+function closeDrawer() {
+  $('#drawer').classList.remove('open');
+  $('#drawer').setAttribute('aria-hidden', 'true');
+  $('#scrim').hidden = true;
+}
+
+/* ---------- toasts & sound ---------- */
+function toast({ title, body, color, onClick }) {
+  const t = document.createElement('div');
+  t.className = 'toast';
+  t.style.setProperty('--c', color || 'var(--sev-high)');
+  t.innerHTML = `<div class="t1">${esc(title)}</div><div class="t2">${esc(body || '')}</div>`;
+  t.addEventListener('click', () => {
+    onClick?.();
+    t.remove();
+  });
+  $('#toasts').prepend(t);
+  while ($('#toasts').children.length > 4) $('#toasts').lastChild.remove();
+  setTimeout(() => t.remove(), 7000);
+}
+
+let audioCtx;
+function beep(critical) {
+  if (!state.sound) return;
+  try {
+    audioCtx ||= new AudioContext();
+    const o = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    o.frequency.value = critical ? 880 : 660;
+    g.gain.setValueAtTime(0.08, audioCtx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.25);
+    o.connect(g).connect(audioCtx.destination);
+    o.start();
+    o.stop(audioCtx.currentTime + 0.25);
+  } catch {}
+}
+
+/* ---------- notification center (กระดิ่ง) ---------- */
+const NOTIFY_SEV = new Set(['critical', 'high']);
+
+function unreadCount() {
+  return state.notifs.filter((n) => n.ts > state.lastSeen).length;
+}
+
+function renderBell(ring = false) {
+  const n = unreadCount();
+  const badge = $('#bell-n');
+  badge.hidden = n === 0;
+  badge.textContent = n > 99 ? '99+' : String(n);
+  $('#bell').title = n ? `การแจ้งเตือน (${n} รายการใหม่)` : 'การแจ้งเตือน';
+  if (ring) {
+    $('#bell').classList.remove('ring');
+    void $('#bell').offsetWidth;
+    $('#bell').classList.add('ring');
+  }
+  if (!$('#notif').hidden) renderNotifList();
+}
+
+function renderNotifList() {
+  const list = $('#notif-list');
+  $('#notif-sub').textContent = `ระดับสูงขึ้นไป · ${fmtN(state.notifs.length)} รายการ`;
+  if (!state.notifs.length) {
+    list.innerHTML = '<li class="empty hint">ยังไม่มีการแจ้งเตือน</li>';
+    return;
+  }
+  list.innerHTML = state.notifs
+    .slice(0, 50)
+    .map(
+      (e) => `<li data-nid="${e.id}" class="${e.ts > state.lastSeen ? 'unread' : ''}" style="--c:var(--sev-${esc(e.severity)})">
+        <span class="n-dot"></span><span class="n-title">${esc(SEV_TH[e.severity])}: ${esc(label(e.type))}</span><span class="n-time">${ago(e.ts)}</span>
+        <span class="n-sub">${esc(e.ip)} · ${esc(ACT_TH[e.action] || e.action || '')} · ${esc(e.method || '')} ${esc(readable(e.path || ''))}</span></li>`,
+    )
+    .join('');
+}
+
+function markAllRead() {
+  state.lastSeen = Date.now();
+  storage(() => localStorage.setItem('sentinel-last-seen', String(state.lastSeen)));
+  renderBell();
+}
+
+function toggleNotif(open = $('#notif').hidden) {
+  $('#notif').hidden = !open;
+  $('#bell').setAttribute('aria-expanded', String(open));
+  if (open) {
+    renderNotifList();
+    // ถือว่าอ่านแล้วเมื่อเปิดดู แต่ยังไฮไลต์รายการใหม่ไว้ระหว่างที่แผงเปิดอยู่
+    state.lastSeen = Date.now();
+    storage(() => localStorage.setItem('sentinel-last-seen', String(state.lastSeen)));
+    const n = $('#bell-n');
+    n.hidden = true;
+  } else {
+    renderBell();
+  }
+}
+
+function pushNotif(e) {
+  state.notifs.unshift(e);
+  if (state.notifs.length > 200) state.notifs.length = 200;
+  renderBell(true);
+  // แจ้งเตือนผ่านระบบปฏิบัติการ (เฉพาะตอนเปิดในเบราว์เซอร์ — แอป desktop ส่งเองจากเบื้องหลัง)
+  if (!IS_APP && state.osNotify && 'Notification' in window && Notification.permission === 'granted' && (document.hidden || !document.hasFocus())) {
+    try {
+      const n = new Notification(`Sentinel — ${SEV_TH[e.severity]}: ${label(e.type)}`, {
+        body: `${e.ip} → ${e.method || ''} ${readable(e.path || '')}\n${ACT_TH[e.action] || ''}`,
+        tag: `sentinel-${e.ip}-${e.type}`,
+      });
+      n.onclick = () => {
+        window.focus();
+        openEvent(e.id);
+        n.close();
+      };
+    } catch {}
+  }
+}
+
+async function loadNotifs() {
+  state.lastSeen = Number(storage(() => localStorage.getItem('sentinel-last-seen'))) || 0;
+  const r = await api('/api/events?range=7d&severity=critical,high&limit=50');
+  state.notifs = r.rows;
+  renderBell();
+}
+
+function setupOsNotify() {
+  if (IS_APP || !('Notification' in window)) return;
+  $('#notif-os').hidden = false;
+  const cb = $('#notif-os-cb');
+  state.osNotify = storage(() => localStorage.getItem('sentinel-os-notify')) === '1' && Notification.permission === 'granted';
+  cb.checked = state.osNotify;
+  cb.addEventListener('change', async () => {
+    if (cb.checked && Notification.permission !== 'granted') {
+      const p = await Notification.requestPermission();
+      if (p !== 'granted') {
+        cb.checked = false;
+        toast({ title: 'เบราว์เซอร์ไม่อนุญาตการแจ้งเตือน', body: 'เปิดสิทธิ์ Notifications ของเว็บนี้ในการตั้งค่าเบราว์เซอร์', color: 'var(--sev-medium)' });
+        return;
+      }
+    }
+    state.osNotify = cb.checked;
+    storage(() => localStorage.setItem('sentinel-os-notify', cb.checked ? '1' : '0'));
+    if (cb.checked) new Notification('Sentinel', { body: 'เปิดการแจ้งเตือนแล้ว — จะเด้งเมื่อพบการโจมตีระดับสูงขึ้นไป' });
+  });
+}
+
+let unseen = 0;
+const baseTitle = document.title;
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) {
+    unseen = 0;
+    document.title = baseTitle;
+  }
+});
+
+/* ---------- live stream ---------- */
+function connect() {
+  const live = $('#live');
+  const es = new EventSource(`/api/stream${state.token ? `?token=${encodeURIComponent(state.token)}` : ''}`);
+  es.onopen = () => {
+    live.className = 'live on';
+    live.querySelector('b').textContent = 'สด';
+  };
+  es.onerror = () => {
+    live.className = 'live off';
+    live.querySelector('b').textContent = 'ขาดการเชื่อมต่อ';
+  };
+  es.addEventListener('event', (m) => {
+    const e = JSON.parse(m.data);
+    if (matchesFilters(e)) {
+      state.feed.unshift(e);
+      state.feedTotal++;
+      if (state.feed.length > 500) state.feed.length = 500;
+      renderFeed();
+      const row = $(`#feed tr[data-id="${e.id}"]`);
+      row?.classList.add('new');
+    }
+    if (NOTIFY_SEV.has(e.severity)) {
+      pushNotif(e);
+      toast({
+        title: `${SEV_TH[e.severity]}: ${label(e.type)}`,
+        body: `${e.ip} → ${e.method || ''} ${e.path || ''}`,
+        color: `var(--sev-${e.severity})`,
+        onClick: () => openEvent(e.id),
+      });
+      beep(e.severity === 'critical');
+    }
+    if (document.hidden) document.title = `(${++unseen}) ${baseTitle}`;
+    scheduleOverview();
+  });
+  es.addEventListener('block', (m) => {
+    const b = JSON.parse(m.data);
+    if (b.auto) toast({ title: `บล็อก ${b.ip} อัตโนมัติ`, body: b.reason, color: 'var(--sev-critical)' });
+    loadBlocks().then(scheduleOverview);
+  });
+  es.addEventListener('unblock', () => loadBlocks().then(scheduleOverview));
+  es.addEventListener('config', () => {
+    api('/api/info').then((i) => ((state.info = i), renderInfo()));
+    loadCollector().catch(() => {});
+  });
+  es.addEventListener('agent', (m) => {
+    const { kind, agent } = JSON.parse(m.data);
+    loadCollector().catch(() => {});
+    if (kind === 'offline') toast({ title: `ขาดการติดต่อกับ ${agent.name}`, body: 'ไม่ได้รับข้อมูลจาก server นี้เกิน 3 นาที', color: 'var(--sev-critical)' });
+    else toast({ title: `${agent.name} เชื่อมต่อแล้ว`, body: `${agent.host} (${agent.ip})`, color: 'var(--good)' });
+  });
+}
+
+/* ---------- theme ---------- */
+function applyTheme(t) {
+  if (t) document.documentElement.dataset.theme = t;
+  else delete document.documentElement.dataset.theme;
+}
+$('#theme').addEventListener('click', () => {
+  const cur = document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  const next = cur === 'dark' ? 'light' : 'dark';
+  applyTheme(next);
+  storage(() => localStorage.setItem('sentinel-theme', next));
+  if (state.overview) renderTimeline(state.overview);
+});
+
+/* ---------- events ---------- */
+$('#range').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-range]');
+  if (!b) return;
+  state.range = b.dataset.range;
+  $('#range').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+  storage(() => localStorage.setItem('sentinel-range', state.range));
+  refreshAll();
+});
+
+$('#sound').addEventListener('click', () => {
+  state.sound = !state.sound;
+  $('#sound').textContent = state.sound ? '🔊' : '🔇';
+  $('#sound').setAttribute('aria-pressed', String(state.sound));
+  if (state.sound) beep(false);
+});
+
+let qTimer;
+$('#f-sev').addEventListener('change', () => loadFeed());
+$('#f-type').addEventListener('change', () => loadFeed());
+$('#f-q').addEventListener('input', () => {
+  clearTimeout(qTimer);
+  qTimer = setTimeout(() => loadFeed(), 300);
+});
+$('#f-clear').addEventListener('click', () => {
+  $('#f-sev').value = '';
+  $('#f-type').value = '';
+  $('#f-q').value = '';
+  loadFeed();
+});
+$('#more').addEventListener('click', () => loadFeed(true));
+$('#export').addEventListener('click', (e) => {
+  e.preventDefault();
+  location.href = `/api/export.csv?range=${state.range}${state.token ? `&token=${encodeURIComponent(state.token)}` : ''}`;
+});
+
+$('#block-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const fd = new FormData(e.target);
+  try {
+    await blockIp(String(fd.get('ip')).trim(), Number(fd.get('minutes')) || null, 'บล็อกด้วยตนเองจากแดชบอร์ด');
+    e.target.reset();
+  } catch (err) {
+    toast({ title: 'บล็อกไม่สำเร็จ', body: err.message });
+  }
+});
+
+$('#test-alert').addEventListener('click', async () => {
+  const r = await api('/api/test-alert', { method: 'POST' });
+  const entries = Object.entries(r);
+  toast({
+    title: entries.length ? 'ผลการทดสอบแจ้งเตือน' : 'ยังไม่ได้ตั้งค่าช่องทางแจ้งเตือน',
+    body: entries.length ? entries.map(([k, v]) => `${k}: ${v === 'ok' ? 'สำเร็จ' : v}`).join(' · ') : 'ใส่ค่าใน config.json แล้วรีสตาร์ต',
+    color: 'var(--accent)',
+  });
+});
+
+document.addEventListener('click', async (e) => {
+  const blk = e.target.closest('[data-block]');
+  if (blk) {
+    e.stopPropagation();
+    await blockIp(blk.dataset.block, 1440, 'บล็อกด้วยตนเองจากแดชบอร์ด');
+    if ($('#drawer').classList.contains('open')) closeDrawer();
+    return;
+  }
+  const ub = e.target.closest('[data-unblock]');
+  if (ub) {
+    e.stopPropagation();
+    await api(`/api/blocks/${encodeURIComponent(ub.dataset.unblock)}`, { method: 'DELETE' });
+    toast({ title: `ปลดบล็อก ${ub.dataset.unblock} แล้ว`, color: 'var(--good)' });
+    await loadBlocks();
+    if ($('#drawer').classList.contains('open')) closeDrawer();
+    return;
+  }
+  const fip = e.target.closest('[data-filter-ip]');
+  if (fip) {
+    $('#f-q').value = fip.dataset.filterIp;
+    closeDrawer();
+    await loadFeed();
+    $('#feed').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    return;
+  }
+  const row = e.target.closest('#feed tbody tr[data-id]');
+  if (row) return openEvent(row.dataset.id);
+  const ipRow = e.target.closest('#topips tbody tr[data-ip]');
+  if (ipRow) {
+    $('#f-q').value = ipRow.dataset.ip;
+    await loadFeed();
+    $('#feed').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    return;
+  }
+  const pr = e.target.closest('#prio li[data-type]');
+  if (pr) {
+    const d = state.defense[pr.dataset.type];
+    $('#d-title').textContent = `วิธีป้องกัน: ${d?.label || pr.dataset.type}`;
+    $('#d-body').innerHTML = `<div class="defense"><div>${esc(d?.what)}</div>${d?.impact ? `<div style="margin-top:6px"><b>ผลกระทบ:</b> ${esc(d.impact)}</div>` : ''}<ul>${(d?.defend || []).map((x) => `<li>${esc(x)}</li>`).join('')}</ul>${(d?.refs || []).map((r) => `<a href="${esc(r)}" target="_blank" rel="noopener noreferrer">${esc(r)}</a>`).join('<br>')}</div>`;
+    $('#drawer').classList.add('open');
+    $('#scrim').hidden = false;
+  }
+});
+
+$('#bell').addEventListener('click', (e) => {
+  e.stopPropagation();
+  toggleNotif();
+});
+$('#notif-read').addEventListener('click', (e) => {
+  e.stopPropagation();
+  markAllRead();
+  renderNotifList();
+});
+$('#notif').addEventListener('click', (e) => {
+  e.stopPropagation();
+  const li = e.target.closest('li[data-nid]');
+  if (li) {
+    toggleNotif(false);
+    openEvent(li.dataset.nid);
+  }
+});
+document.addEventListener('click', () => !$('#notif').hidden && toggleNotif(false));
+
+$('#mode').addEventListener('click', async () => {
+  const cur = state.info?.mode;
+  const next = cur === 'block' ? 'monitor' : 'block';
+  const msg =
+    next === 'monitor'
+      ? 'สลับเป็นโหมด "เฝ้าดูอย่างเดียว"?\nระบบจะบันทึกและแจ้งเตือน แต่จะไม่บล็อกคำขอหรือ IP ใดๆ'
+      : 'สลับเป็นโหมด "บล็อกอัตโนมัติ"?\nคำขอที่อันตรายจะถูกตัดทิ้ง และ IP ที่คะแนนความเสี่ยงสูงจะถูกบล็อก';
+  if (!confirm(msg)) return;
+  await api('/api/mode', { method: 'POST', body: { mode: next } });
+  state.info = await api('/api/info');
+  renderInfo();
+  toast({ title: next === 'block' ? 'เปิดโหมดบล็อกอัตโนมัติแล้ว' : 'เปลี่ยนเป็นโหมดเฝ้าดูอย่างเดียวแล้ว', color: 'var(--accent)' });
+});
+
+$('#d-close').addEventListener('click', closeDrawer);
+$('#scrim').addEventListener('click', closeDrawer);
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  closeDrawer();
+  if (!$('#notif').hidden) toggleNotif(false);
+});
+
+let resizeTimer;
+let lastSize = '';
+new ResizeObserver(([entry]) => {
+  const size = `${Math.round(entry.contentRect.width)}x${Math.round(entry.contentRect.height)}`;
+  if (size === lastSize) return;
+  lastSize = size;
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => state.overview && renderTimeline(state.overview), 100);
+}).observe($('#timeline'));
+
+/* ---------- boot ---------- */
+async function refreshAll() {
+  await loadBlocks();
+  await Promise.all([loadOverview(), loadFeed()]);
+}
+
+async function boot() {
+  const urlToken = new URLSearchParams(location.search).get('token');
+  state.token = urlToken || storage(() => sessionStorage.getItem('sentinel-token')) || '';
+  if (urlToken) storage(() => sessionStorage.setItem('sentinel-token', urlToken));
+  applyTheme(storage(() => localStorage.getItem('sentinel-theme')));
+  const savedRange = storage(() => localStorage.getItem('sentinel-range'));
+  if (savedRange && RANGE_TH[savedRange]) {
+    state.range = savedRange;
+    $('#range').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x.dataset.range === savedRange));
+  }
+
+  state.defense = await api('/api/defense');
+  renderTypeOptions();
+  state.info = await api('/api/info');
+  renderInfo();
+  setupOsNotify();
+  await refreshAll();
+  await loadNotifs();
+  await loadCollector().catch(() => {});
+  connect();
+  setInterval(() => collector?.agents.length && renderCollector(), 30_000); // อัปเดต "ติดต่อล่าสุด"
+  setInterval(() => api('/api/info').then((i) => ((state.info = i), renderInfo())).catch(() => {}), 30_000);
+  setInterval(() => renderFeed(), 60_000);
+}
+
+boot().catch((err) => {
+  document.querySelector('main').insertAdjacentHTML('afterbegin', `<div class="card" style="border-color:var(--sev-critical)">โหลดข้อมูลไม่สำเร็จ: ${esc(err.message)}</div>`);
+});

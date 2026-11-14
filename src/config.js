@@ -1,0 +1,106 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+// ROOT = ที่อยู่ของโค้ด (อาจอยู่ใน .asar ซึ่งอ่านได้อย่างเดียวเมื่อเป็น exe)
+// HOME = ที่เก็บ config.json และฐานข้อมูล (แอป desktop ตั้งเป็นโฟลเดอร์ AppData ของผู้ใช้)
+export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+export const HOME = path.resolve(process.env.SENTINEL_HOME || ROOT);
+export const CONFIG_FILE = process.env.SENTINEL_CONFIG || path.join(HOME, 'config.json');
+
+const DEFAULTS = {
+  sensor: {
+    host: '127.0.0.1',
+    port: 8080,
+    upstream: 'http://127.0.0.1:3000',
+    mode: 'block', // 'block' = ตัดคำขอที่อันตราย, 'monitor' = บันทึกอย่างเดียว
+    blockSeverity: 'high',
+    trustProxy: false,
+    preserveHost: true,
+    maxBodyBytes: 10 * 1024 * 1024,
+    inspectBodyBytes: 64 * 1024,
+    upstreamTimeoutMs: 30000,
+  },
+  dashboard: { host: '127.0.0.1', port: 9000, token: '' },
+  ingest: { apiKey: '' },
+  demoTarget: { enabled: true, port: 3000 },
+  detection: {
+    whitelist: ['127.0.0.1', '::1'],
+    floodThreshold: 120,
+    floodWindowSec: 60,
+    bruteForceThreshold: 8,
+    bruteForceWindowSec: 300,
+    notFoundThreshold: 20,
+    notFoundWindowSec: 60,
+    autoBlock: true,
+    autoBlockScore: 120,
+    autoBlockMinutes: 60,
+  },
+  honeypot: { enabled: true, extraPaths: [] },
+  alerts: {
+    minSeverity: 'high',
+    cooldownSec: 300,
+    discord: { webhookUrl: '' },
+    telegram: { botToken: '', chatId: '' },
+    line: { channelAccessToken: '', to: '' },
+    webhook: { url: '' },
+  },
+  logWatch: { files: [] },
+  storage: { dbPath: 'data/sentinel.db', retentionDays: 30 },
+  simulation: { allowSpoofedIpFromLoopback: true },
+  collector: { enabled: false, host: '0.0.0.0', port: 9100 },
+  desktop: { notify: true, notifyMinSeverity: 'high', openAtLogin: false, startHidden: false },
+};
+
+function isObj(v) {
+  return v && typeof v === 'object' && !Array.isArray(v);
+}
+
+function merge(base, over) {
+  const out = { ...base };
+  for (const [k, v] of Object.entries(over || {})) {
+    out[k] = isObj(v) && isObj(base[k]) ? merge(base[k], v) : v;
+  }
+  return out;
+}
+
+function readUser() {
+  return fs.existsSync(CONFIG_FILE) ? JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')) : {};
+}
+
+/**
+ * แก้ค่า config ทั้งในหน่วยความจำ (มีผลทันที) และในไฟล์ config.json
+ * @param {string[]} keyPath เช่น ['sensor', 'mode']
+ */
+export function updateConfig(keyPath, value) {
+  let mem = config;
+  for (const k of keyPath.slice(0, -1)) mem = mem[k] ??= {};
+  mem[keyPath.at(-1)] = value;
+
+  const user = readUser();
+  let node = user;
+  for (const k of keyPath.slice(0, -1)) node = node[k] = isObj(node[k]) ? node[k] : {};
+  node[keyPath.at(-1)] = value;
+  fs.writeFileSync(CONFIG_FILE, JSON.stringify(user, null, 2) + '\n');
+}
+
+function load() {
+  const file = CONFIG_FILE;
+  // ครั้งแรกที่รันในโฟลเดอร์ข้อมูลใหม่: คัดลอก config ตั้งต้นมาให้แก้ไขได้
+  if (!fs.existsSync(file) && HOME !== ROOT && fs.existsSync(path.join(ROOT, 'config.json'))) {
+    fs.mkdirSync(HOME, { recursive: true });
+    fs.writeFileSync(file, fs.readFileSync(path.join(ROOT, 'config.json')));
+  }
+  let user = {};
+  if (fs.existsSync(file)) {
+    try {
+      user = JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch (err) {
+      console.error(`[config] อ่านไฟล์ ${file} ไม่ได้: ${err.message}`);
+      process.exit(1);
+    }
+  }
+  return merge(DEFAULTS, user);
+}
+
+export const config = load();
