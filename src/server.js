@@ -44,8 +44,10 @@ export async function startSentinel() {
 
   startLogWatch();
   await startCollector(); // เปิดเฉพาะเมื่อ collector.enabled = true (พอร์ตชนจะไม่ทำให้ระบบหลักล้ม)
-  pruneOld(config.storage.retentionDays);
-  setInterval(() => pruneOld(config.storage.retentionDays), 3600_000).unref();
+  // retentionDays = 0 -> เก็บประวัติไว้ตลอด ไม่ลบ
+  const prune = () => config.storage.retentionDays > 0 && pruneOld(config.storage.retentionDays);
+  prune();
+  setInterval(prune, 3600_000).unref();
 
   return {
     dashboardUrl: `http://${config.dashboard.host === '0.0.0.0' ? '127.0.0.1' : config.dashboard.host}:${config.dashboard.port}`,

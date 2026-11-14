@@ -213,6 +213,14 @@ function Get-NewestLog {
   return Get-ChildItem $dir -Filter '*.log' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 }
 
+# ไฟล์ถัดไปตามลำดับวันที่ (IIS ตั้งชื่อ u_exYYMMDD.log จึงเรียงตามชื่อได้)
+# ใช้ตอนขึ้นวันใหม่ -> ถ้าเครื่องปลายทางปิดไปหลายวัน จะส่งย้อนหลังครบทุกวัน ไม่ข้ามไปวันล่าสุด
+function Get-NextLog([string]$current) {
+  $name = [IO.Path]::GetFileName($current)
+  return Get-ChildItem $dir -Filter '*.log' -File -ErrorAction SilentlyContinue |
+    Where-Object { [string]::Compare($_.Name, $name, $true) -gt 0 } | Sort-Object Name | Select-Object -First 1
+}
+
 function Open-Shared([string]$path) {
   # IIS เปิดไฟล์ค้างไว้ ต้องเปิดแบบแชร์
   return New-Object System.IO.FileStream($path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]'ReadWrite, Delete')
@@ -287,9 +295,10 @@ while ($true) {
       if ($sent -gt 0) { Write-AgentLog "Sent $sent line(s)" }
       $backoff = 0
 
-      # ไฟล์ปัจจุบันอ่านหมดแล้ว และ IIS ขึ้นไฟล์ของวันใหม่ -> ย้ายไปไฟล์ใหม่
-      if ($chunk.backlog -eq 0 -and $chunk.lines.Count -eq 0 -and $newest.FullName -ne $state.file) {
-        $state.file = $newest.FullName; $state.offset = [int64]0; $state.fields = $null
+      # ไฟล์ปัจจุบันอ่านหมดแล้ว และมีไฟล์ของวันถัดไป -> ย้ายไปไฟล์นั้น (ทีละวัน)
+      $next = if ($chunk.backlog -eq 0 -and $chunk.lines.Count -eq 0) { Get-NextLog $state.file } else { $null }
+      if ($next) {
+        $state.file = $next.FullName; $state.offset = [int64]0; $state.fields = $null
         Save-State
         Write-AgentLog "New log file: $($state.file)"
       }
