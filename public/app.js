@@ -395,7 +395,23 @@ async function loadScans() {
   renderScanHistory(r.rows);
 }
 
+// เว็บที่เคยตรวจ (ไม่ซ้ำ ล่าสุดก่อน) -> ปุ่มกดตรวจซ้ำ + ตัวเลือกในช่อง URL
+function renderSavedTargets(rows) {
+  const seen = new Map();
+  for (const s of rows) if (s.kind === 'check' && !seen.has(s.target)) seen.set(s.target, s);
+  const list = [...seen.values()];
+  $('#scan-targets').innerHTML = list.map((s) => `<option value="${esc(s.target)}"></option>`).join('');
+  $('#scan-saved').innerHTML = list.length
+    ? `<span class="hint">ตรวจซ้ำ:</span>` +
+      list
+        .slice(0, 10)
+        .map((s) => `<button type="button" class="chip" data-recheck="${esc(s.target)}" title="ตรวจ ${esc(s.target)} อีกครั้ง (ล่าสุด ${esc(ago(s.ts))})"><span class="g ${esc(s.grade)}">${esc(s.grade)}</span><span class="u">${esc(s.target.replace(/^https?:\/\//, ''))}</span></button>`)
+        .join('')
+    : '';
+}
+
 function renderScanHistory(rows) {
+  renderSavedTargets(rows);
   const el = $('#scan-history');
   if (!rows.length) {
     el.innerHTML = '<div class="hint">ยังไม่เคยตรวจ — ใส่ URL แล้วกด "ตรวจ"</div>';
@@ -410,7 +426,7 @@ function renderScanHistory(rows) {
         <td>${s.kind === 'zap' ? 'รายงาน ZAP' : 'Sentinel'}</td>
         <td><b>${esc(s.grade)}</b> <span class="muted">${s.score}</span></td>
         <td class="hide-sm">${['high', 'medium', 'low'].filter((k) => s.counts[k]).map((k) => `${scanBadge(k)} ${s.counts[k]}`).join(' &nbsp;') || '<span class="muted">ไม่มี</span>'}</td>
-        <td class="num"><button class="btn small" data-del-scan="${s.id}" title="ลบ">ลบ</button></td></tr>`,
+        <td class="num" style="white-space:nowrap">${s.kind === 'check' ? `<button class="btn small" data-recheck="${esc(s.target)}" title="ตรวจอีกครั้ง">ตรวจซ้ำ</button> ` : ''}<button class="btn small" data-del-scan="${s.id}" title="ลบ">ลบ</button></td></tr>`,
       )
       .join('')}</tbody></table></div>`;
 }
@@ -441,6 +457,7 @@ function renderScan(s) {
       <div class="t"><b class="mono">${esc(s.target)}</b>
         <div class="hint">${s.kind === 'zap' ? `จากรายงาน ZAP${s.meta?.generated ? ' · สร้างเมื่อ ' + esc(s.meta.generated) : ''}` : `ตรวจโดย Sentinel · HTTP ${esc(s.meta?.status)}${s.meta?.chain?.length > 1 ? ` · redirect ${s.meta.chain.length - 1} ครั้ง` : ''}`} · ${esc(fullTime(s.ts))}</div>
         <div class="hint">คะแนน ${s.score}/100 — ${esc(gradeNote)}</div></div>
+      ${s.kind === 'check' ? `<button type="button" class="btn" data-recheck="${esc(s.target)}">↻ ตรวจอีกครั้ง</button>` : ''}
       <div class="scan-counts">${['high', 'medium', 'low', 'info', 'pass'].map((k) => `<span>${scanBadge(k)} ${s.counts[k] || 0}</span>`).join('')}</div>
     </div>
     ${
@@ -469,22 +486,39 @@ function renderScan(s) {
     ${passes.length ? `<details class="passes"><summary>ผ่านแล้ว ${passes.length} ข้อ</summary><ul>${passes.map((f) => `<li>${esc(f.title)}</li>`).join('')}</ul></details>` : ''}`;
 }
 
-$('#scan-form').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const btn = $('#scan-go');
-  btn.disabled = true;
-  btn.textContent = 'กำลังตรวจ…';
+let scanning = false;
+async function runCheck(target) {
+  if (scanning) return;
+  scanning = true;
+  $('#scan-url').value = target;
+  const btns = [$('#scan-go'), ...document.querySelectorAll('[data-recheck]')];
+  btns.forEach((b) => (b.disabled = true));
+  $('#scan-go').textContent = 'กำลังตรวจ…';
   try {
-    const s = await api('/api/scan/check', { method: 'POST', body: { url: $('#scan-url').value } });
+    const s = await api('/api/scan/check', { method: 'POST', body: { url: target } });
     renderScan(s);
-    storage(() => localStorage.setItem('sentinel-scan-url', $('#scan-url').value));
-    loadScans();
+    storage(() => localStorage.setItem('sentinel-scan-url', s.target));
+    await loadScans();
   } catch (err) {
     toast({ title: 'ตรวจไม่สำเร็จ', body: err.message, color: 'var(--sev-critical)' });
   } finally {
-    btn.disabled = false;
-    btn.textContent = 'ตรวจ';
+    scanning = false;
+    document.querySelectorAll('[data-recheck]').forEach((b) => (b.disabled = false));
+    $('#scan-go').disabled = false;
+    $('#scan-go').textContent = 'ตรวจ';
   }
+}
+
+$('#scan-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  runCheck($('#scan-url').value);
+});
+// ปุ่ม "ตรวจซ้ำ" ทุกที่ในการ์ด (ปุ่มเว็บที่เคยตรวจ / หัวผลตรวจ / แถวในประวัติ)
+$('#scan-card').addEventListener('click', (e) => {
+  const re = e.target.closest('[data-recheck]');
+  if (!re) return;
+  e.stopPropagation();
+  runCheck(re.dataset.recheck);
 });
 
 async function importZap(file) {
@@ -528,7 +562,7 @@ $('#scan-history').addEventListener('click', async (e) => {
     return loadScans();
   }
   const row = e.target.closest('[data-scan]');
-  if (row) {
+  if (row && !e.target.closest('[data-recheck]')) {
     renderScan(await api(`/api/scans/${row.dataset.scan}`));
     loadScans();
   }

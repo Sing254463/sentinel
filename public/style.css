@@ -337,4 +337,16 @@ pre.code { margin: 0; padding: 10px 12px; background: var(--surface-2); border-r
 }
 .tbl tbody tr.sel td { background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .scan-tools .inline-form { align-items: flex-start; }
-.scan-counts span { white-space: nowrap; }
+.scan-counts { flex: none; }
+.scan-counts > span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.scan-saved { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: -4px 0 12px; font-size: 12.5px; }
+.scan-saved:empty { display: none; }
+.chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border); background: var(--surface); border-radius: 999px; padding: 3px 10px 3px 4px; cursor: pointer; font-size: 12.5px; color: var(--ink); max-width: 100%; }
+.chip:hover { border-color: var(--accent); }
+.chip .g { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 800; color: #fff; background: var(--g); flex: none; }
+.chip .g.A, .chip .g.B { --g: var(--good); }
+.chip .g.C { --g: var(--sev-medium); color: #0b0b0b; }
+.chip .g.D { --g: var(--sev-high); }
+.chip .g.F { --g: var(--sev-critical); }
+.chip .u { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip:disabled { opacity: 0.6; cursor: progress; }

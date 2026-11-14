@@ -111,7 +111,8 @@
       </header>
       <div class="scan-tools">
         <form class="inline-form" id="scan-form">
-          <input id="scan-url" value="http://localhost:3000" placeholder="URL เช่น http://localhost:3000" aria-label="URL ที่จะตรวจ" required>
+          <input id="scan-url" value="http://localhost:3000" placeholder="URL เช่น http://localhost:3000" aria-label="URL ที่จะตรวจ" list="scan-targets" autocomplete="off" required>
+          <datalist id="scan-targets"></datalist>
           <button class="btn primary" id="scan-go">ตรวจ</button>
         </form>
         <label class="drop" id="zap-drop">
@@ -119,6 +120,7 @@
           <b>นำเข้ารายงาน ZAP</b> <span class="hint">ลากไฟล์มาวาง หรือคลิกเลือก (Traditional HTML / JSON)</span>
         </label>
       </div>
+      <div class="scan-saved" id="scan-saved"></div>
       <div id="scan-result"></div>
       <h3 class="sub-h">ประวัติการตรวจ</h3>
       <div id="scan-history"><div class="hint">ยังไม่เคยตรวจ</div></div>
