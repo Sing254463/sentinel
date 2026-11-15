@@ -2,7 +2,8 @@
 // ผู้ใช้เปิดเว็บผ่านตัวนี้แล้วใช้งานตามปกติ -> ตรวจ header ทุกหน้า, จับการโจมตีในทุกคำขอ,
 // และดูว่าเว็บตอบอย่างไร (เช่น พัง 500 หลังกรอกข้อมูลแปลกๆ = สัญญาณของช่องโหว่)
 import { startSensor } from './sensor.js';
-import { headerFindings, finalize, saveScan, KB } from './scans.js';
+import { headerFindings, finalize, saveScan, attachCves, KB } from './scans.js';
+import { cvesForRules } from './detector.js';
 import { DEFENSE } from './defense.js';
 import { bus } from './bus.js';
 
@@ -60,7 +61,7 @@ function onResponse({ method, url, status, headers }) {
 
 bus.on('event', (e) => {
   if (!s || e.source !== 'session') return;
-  s.attacks.push({ id: e.id, type: e.type, severity: e.severity, method: e.method, path: e.path, status: e.status, ts: e.ts });
+  s.attacks.push({ id: e.id, type: e.type, severity: e.severity, method: e.method, path: e.path, status: e.status, ts: e.ts, rules: (e.rules || []).map((r) => r.rule) });
   emitSoon();
 });
 
@@ -166,7 +167,8 @@ export async function stopSession() {
     const d = DEFENSE[type];
     const label = d?.label || type;
     const worst = g.list.reduce((m, a) => (['low', 'medium', 'high', 'critical'].indexOf(a.severity) > ['low', 'medium', 'high', 'critical'].indexOf(m) ? a.severity : m), 'low');
-    findings.push(
+    const cves = cvesForRules(g.list.flatMap((a) => a.rules || []));
+    findings.push(attachCves(
       g.crashed.length
         ? {
             id: type,
@@ -192,7 +194,8 @@ export async function stopSession() {
             urls: [...new Set(g.list.map((a) => `${a.method} ${a.path} → ${a.status ?? '-'}`))].slice(0, 20),
             count: g.list.length,
           },
-    );
+      cves,
+    ));
   }
 
   const pages = [...cur.pages.values()];

@@ -6,7 +6,8 @@ import crypto from 'node:crypto';
 import { ROOT, config, updateConfig } from './config.js';
 import { bus, runtime } from './bus.js';
 import * as store from './db.js';
-import { inspect, SEV_RANK } from './detector.js';
+import { inspect, SEV_RANK, cvesForRules } from './detector.js';
+import { cveReport, kevEntry, kevLoaded, kevStatus, refreshKev } from './kev.js';
 import { checkResponse } from './behavior.js';
 import { record, pickHeaders, currentScore } from './pipeline.js';
 import { DEFENSE, defenseFor } from './defense.js';
@@ -77,7 +78,9 @@ function broadcast(kind, data) {
   const msg = `event: ${kind}\ndata: ${JSON.stringify(data)}\n\n`;
   for (const res of clients) res.write(msg);
 }
-bus.on('event', (e) => broadcast('event', e));
+// kev = CVE ของการโจมตีนี้ที่อยู่ในรายการ CISA KEV (ใช้แสดงป้ายในตาราง)
+const withKev = (e) => ({ ...e, kev: cvesForRules(e.rules).filter((c) => kevEntry(c)) });
+bus.on('event', (e) => broadcast('event', withKev(e)));
 bus.on('block', (b) => broadcast('block', b));
 bus.on('unblock', (b) => broadcast('unblock', b));
 bus.on('config', (c) => broadcast('config', c));
@@ -187,14 +190,15 @@ async function route(req, res) {
   if (p === '/api/events' && req.method === 'GET') {
     const r = rangeOf(url);
     const s = url.searchParams;
-    return json(res, 200, store.listEvents({ since: r.since, severity: s.get('severity'), type: s.get('type'), ip: s.get('ip'), q: s.get('q'), limit: s.get('limit') || 100, offset: s.get('offset') || 0 }));
+    const list = store.listEvents({ since: r.since, severity: s.get('severity'), type: s.get('type'), ip: s.get('ip'), q: s.get('q'), limit: s.get('limit') || 100, offset: s.get('offset') || 0 });
+    return json(res, 200, { ...list, rows: list.rows.map(withKev) });
   }
 
   const m = /^\/api\/events\/(\d+)$/.exec(p);
   if (m) {
     const e = store.getEvent(Number(m[1]));
     if (!e) return json(res, 404, { error: 'not found' });
-    return json(res, 200, { event: e, defense: defenseFor(e.type), blocked: store.isBlocked(e.ip), ipScore: Math.round(currentScore(e.ip)) });
+    return json(res, 200, { event: e, defense: defenseFor(e.type), cves: cveReport(cvesForRules(e.rules)), kevLoaded: kevLoaded(), blocked: store.isBlocked(e.ip), ipScore: Math.round(currentScore(e.ip)) });
   }
 
   if (p === '/api/export.csv') {
@@ -293,6 +297,8 @@ async function route(req, res) {
   if (sm && req.method === 'DELETE') return json(res, 200, { ok: deleteScan(Number(sm[1])) });
 
   if (p === '/api/defense') return json(res, 200, DEFENSE);
+  if (p === '/api/kev' && req.method === 'GET') return json(res, 200, kevStatus());
+  if (p === '/api/kev/refresh' && req.method === 'POST') return json(res, 200, await refreshKev({ force: true }));
   if (p === '/api/test-alert' && req.method === 'POST') return json(res, 200, await testAlert());
 
   return json(res, 404, { error: 'not found' });

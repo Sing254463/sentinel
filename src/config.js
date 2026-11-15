@@ -49,6 +49,8 @@ const DEFAULTS = {
   storage: { dbPath: 'data/sentinel.db', retentionDays: 30 },
   simulation: { allowSpoofedIpFromLoopback: true },
   collector: { enabled: false, host: '0.0.0.0', port: 9100 },
+  // ดึงรายการ CISA KEV (CVE ที่ถูกโจมตีจริง) จาก cisa.gov — ปิดได้ถ้าเครื่องไม่มีอินเทอร์เน็ต
+  kev: { enabled: true, refreshHours: 24 },
   desktop: { notify: true, notifyMinSeverity: 'high', openAtLogin: false, startHidden: false },
 };
 

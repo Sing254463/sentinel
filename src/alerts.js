@@ -1,6 +1,7 @@
 import { config } from './config.js';
 import { runtime } from './bus.js';
-import { SEV_RANK } from './detector.js';
+import { SEV_RANK, cvesForRules } from './detector.js';
+import { kevEntry } from './kev.js';
 import { labelOf } from './defense.js';
 
 const SEV_TH = { low: 'ต่ำ', medium: 'กลาง', high: 'สูง', critical: 'วิกฤต' };
@@ -42,10 +43,19 @@ async function post(url, payload, headers = {}) {
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
 }
 
+// การโจมตีที่เล็งช่องโหว่ในรายการ CISA KEV (มีคนใช้โจมตีจริงแล้ว) -> บอกในข้อความแจ้งเตือนด้วย
+function kevLine(ev) {
+  const listed = cvesForRules(ev.rules).filter((c) => kevEntry(c));
+  if (!listed.length) return [];
+  const ransom = listed.some((c) => kevEntry(c).ransomware);
+  return [`🚨 เล็งช่องโหว่ที่ถูกโจมตีจริง (CISA KEV): ${listed.join(', ')}${ransom ? ' · เคยใช้ใน ransomware' : ''}`];
+}
+
 function formatEvent(ev) {
   const req = ev.path ? `${ev.method || ''} ${ev.path}${ev.query ? '?' + ev.query : ''}`.trim().slice(0, 200) : '-';
   return [
     `${SEV_ICON[ev.severity] || '⚠️'} Sentinel: ตรวจพบ ${labelOf(ev.type)} (ระดับ${SEV_TH[ev.severity] || ev.severity})`,
+    ...kevLine(ev),
     `IP: ${ev.ip}`,
     `คำขอ: ${req}`,
     `การตอบสนอง: ${ACTION_TH[ev.action] || ev.action || '-'}`,

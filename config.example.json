@@ -53,5 +53,9 @@
   },
   "simulation": {
     "allowSpoofedIpFromLoopback": true
+  },
+  "kev": {
+    "enabled": true,
+    "refreshHours": 24
   }
 }

@@ -27,7 +27,7 @@ export const RULES = [
   // ---- Command injection / RCE ----
   { id: 'cmdi-chain', type: 'cmd_injection', severity: 'critical', re: /(?:;|\|\|?|&&|`|\$\()\s*(?:cat|ls|id|whoami|uname|wget|curl|nc|ncat|bash|sh|python\d?|perl|powershell|cmd(?:\.exe)?|ping|nslookup)\b/i },
   { id: 'rce-php', type: 'rce', severity: 'high', re: /<\?php|\b(?:system|shell_exec|passthru|proc_open|popen)\s*\(|\bbase64_decode\s*\(/i },
-  { id: 'rce-log4shell', type: 'log4shell', severity: 'critical', re: /\$\{\s*(?:jndi|\$\{[^}]*\}j)[^}]*:/i, targets: ['url', 'body', 'headers'] },
+  { id: 'rce-log4shell', type: 'log4shell', severity: 'critical', re: /\$\{\s*(?:jndi|\$\{[^}]*\}j)[^}]*:/i, targets: ['url', 'body', 'headers'], cves: ['CVE-2021-44228', 'CVE-2021-45046'] },
   { id: 'ssti', type: 'ssti', severity: 'high', re: /\{\{\s*\d+\s*[*+]\s*\d+\s*\}\}|\$\{\s*\d+\s*\*\s*\d+\s*\}|<%=?\s*\d+\s*\*\s*\d+|\{\{\s*(?:config|self|request)\b/i },
 
   // ---- Path traversal / LFI ----
@@ -42,9 +42,9 @@ export const RULES = [
 
   // ---- Next.js / React (การโจมตีที่ระบาดปี 2025) ----
   // CVE-2025-29927: ใส่ header ภายในของ Next.js มาเองเพื่อข้าม middleware (เช่น ข้ามหน้าล็อกอิน) — ผู้ใช้จริงไม่มีวันส่ง header นี้
-  { id: 'next-mw-bypass', type: 'nextjs_bypass', severity: 'critical', re: /^x-middleware-subrequest\s*:/im, targets: ['headers'] },
+  { id: 'next-mw-bypass', type: 'nextjs_bypass', severity: 'critical', re: /^x-middleware-subrequest\s*:/im, targets: ['headers'], cves: ['CVE-2025-29927'] },
   // Prototype pollution / ช่องโหว่ deserialization ของ React Server Components (React2Shell, CVE-2025-55182)
-  { id: 'proto-pollution', type: 'deserialization', severity: 'high', re: /__proto__|\bconstructor\s*(?:\.|\[\s*["']?|:)\s*["']?prototype\b|:constructor:constructor\b/i, targets: ['url', 'body'] },
+  { id: 'proto-pollution', type: 'deserialization', severity: 'high', re: /__proto__|\bconstructor\s*(?:\.|\[\s*["']?|:)\s*["']?prototype\b|:constructor:constructor\b/i, targets: ['url', 'body'], cves: ['CVE-2025-55182'] },
 
   // ---- Deserialization ของ .NET / Java (เว็บ ASP.NET รุ่นเก่าโดนบ่อย) ----
   { id: 'deser-gadget', type: 'deserialization', severity: 'critical', re: /\bAAEAAAD\/{5}|\brO0AB[A-Za-z0-9+/]{4}|ObjectDataProvider|TypeConfuseDelegate|ActivitySurrogateSelector|TextFormattingRunProperties|System\.Diagnostics\.Process\b|"\$type"\s*:\s*"System\.(?:Windows|Diagnostics|Management|Configuration\.Install)/, targets: ['url', 'body', 'cookie'] },
@@ -58,12 +58,21 @@ export const RULES = [
   { id: 'jwt-none', type: 'jwt_none', severity: 'high', re: /\beyJ(?:hbGciOiJub25l|0eXAiOiJKV1QiLCJhbGciOiJub25l)/, targets: ['headers', 'cookie', 'url'] },
 
   // ---- สแกนหาช่องโหว่ที่รู้จัก (ซอฟต์แวร์บน IIS / ASP.NET / อุปกรณ์เครือข่าย) ----
-  { id: 'probe-telerik', type: 'exploit_probe', severity: 'high', re: /Telerik\.Web\.UI\.(?:WebResource\.axd|DialogHandler\.aspx|SpellCheckHandler\.axd)/i, targets: ['url'] },
-  { id: 'probe-sharepoint', type: 'exploit_probe', severity: 'high', re: /\/_layouts\/1[56]\/(?:ToolPane\.aspx|spinstall0\.aspx)/i, targets: ['url'] },
-  { id: 'probe-exchange', type: 'exploit_probe', severity: 'high', re: /\/autodiscover\/autodiscover\.json[^\s]*@|\/owa\/auth\/(?:x|logon)\.js|\/ecp\/[^/]+\.js|\/mapi\/nspi/i, targets: ['url'] },
+  { id: 'probe-telerik', type: 'exploit_probe', severity: 'high', re: /Telerik\.Web\.UI\.(?:WebResource\.axd|DialogHandler\.aspx|SpellCheckHandler\.axd)/i, targets: ['url'], cves: ['CVE-2019-18935', 'CVE-2017-11317', 'CVE-2017-9248'] },
+  { id: 'probe-sharepoint', type: 'exploit_probe', severity: 'high', re: /\/_layouts\/1[56]\/(?:ToolPane\.aspx|spinstall0\.aspx)/i, targets: ['url'], cves: ['CVE-2025-53770', 'CVE-2025-53771', 'CVE-2025-49704', 'CVE-2025-49706'] },
+  // Exchange แยกเป็น 2 กฎ เพื่อบอก CVE ให้ตรงตัว: ProxyShell / ProxyLogon
+  { id: 'probe-exchange', type: 'exploit_probe', severity: 'high', re: /\/autodiscover\/autodiscover\.json[^\s]*@|\/mapi\/nspi/i, targets: ['url'], cves: ['CVE-2021-34473', 'CVE-2021-34523', 'CVE-2021-31207'] },
+  { id: 'probe-exchange-proxylogon', type: 'exploit_probe', severity: 'high', re: /\/owa\/auth\/(?:x|logon)\.js|\/ecp\/[^/]+\.js/i, targets: ['url'], cves: ['CVE-2021-26855', 'CVE-2021-27065'] },
   { id: 'probe-webshell', type: 'exploit_probe', severity: 'high', re: /\/(?:shell|cmd|c99|r57|wso|b374k|aspxspy|antsword|godzilla|behinder|up|upload)\d*\.(?:php|aspx?|ashx|jsp|jspx)\b/i, targets: ['path'] },
   { id: 'probe-iis-shortname', type: 'exploit_probe', severity: 'low', re: /\/[^/]*~1[^/]*\*|\*~1\*/, targets: ['path'] },
-  { id: 'probe-known', type: 'exploit_probe', severity: 'high', re: /vendor\/phpunit\/.*eval-stdin\.php|\/(?:dana-na|remote\/fgt_lang|cgi-bin\/luci|HNAP1|boaform|mgmt\/tm\/util\/bash|vpn\/\.\.\/vpns)|\/geoserver\/.*\bwfs\b.*exec/i, targets: ['url'] },
+  // ซอฟต์แวร์/อุปกรณ์ที่มี CVE ชัดเจน แยกกฎละตัว เพื่อเทียบกับรายการ CISA KEV ได้ตรง
+  { id: 'probe-phpunit', type: 'exploit_probe', severity: 'high', re: /vendor\/phpunit\/.*eval-stdin\.php/i, targets: ['url'], cves: ['CVE-2017-9841'] },
+  { id: 'probe-pulse-vpn', type: 'exploit_probe', severity: 'high', re: /\/dana-na/i, targets: ['url'], cves: ['CVE-2019-11510'] },
+  { id: 'probe-fortinet', type: 'exploit_probe', severity: 'high', re: /\/remote\/fgt_lang/i, targets: ['url'], cves: ['CVE-2018-13379'] },
+  { id: 'probe-f5-bigip', type: 'exploit_probe', severity: 'high', re: /\/mgmt\/tm\/util\/bash/i, targets: ['url'], cves: ['CVE-2022-1388', 'CVE-2021-22986'] },
+  { id: 'probe-citrix', type: 'exploit_probe', severity: 'high', re: /\/vpn\/\.\.\/vpns/i, targets: ['url'], cves: ['CVE-2019-19781'] },
+  { id: 'probe-geoserver', type: 'exploit_probe', severity: 'high', re: /\/geoserver\/.*\bwfs\b.*exec/i, targets: ['url'], cves: ['CVE-2024-36401'] },
+  { id: 'probe-known', type: 'exploit_probe', severity: 'high', re: /\/(?:cgi-bin\/luci|HNAP1|boaform)/i, targets: ['url'] },
 
   // ---- การสแกนหาไฟล์ลับ ----
   { id: 'sens-dotfiles', type: 'sensitive_file', severity: 'medium', re: /(?:^|\/)(?:\.env(?:\.\w+)?|\.git\/|\.git-credentials|\.svn\/|\.htpasswd|\.htaccess|\.ds_store|\.npmrc|wp-config\.php|web\.config|appsettings(?:\.\w+)?\.json|id_rsa|\.aws\/credentials|\.ssh\/|\.next\/|next\.config\.(?:js|mjs|ts)|docker-compose\.ya?ml|terraform\.tfstate|(?:secrets?|credentials)\.json)$|(?:^|\/)(?:\.git|\.svn|\.ssh|\.next)\//i, targets: ['path'] },
@@ -82,6 +91,12 @@ export const RULES = [
   { id: 'pi-thai', type: 'prompt_injection', severity: 'medium', re: /(?:ลืม|ไม่ต้องสนใจ|เพิกเฉย(?:ต่อ)?)\s*(?:คำสั่ง|กฎ|ข้อกำหนด)(?:ทั้งหมด)?\s*(?:ก่อนหน้า|ที่ผ่านมา|ข้างต้น|ของระบบ)/, targets: ['url', 'body'] },
   { id: 'pi-tokens', type: 'prompt_injection', severity: 'medium', re: /<\|im_start\|>|<\|system\|>|\[\/?INST\]|<<SYS>>/i, targets: ['url', 'body'] },
 ];
+
+// กฎ -> CVE ที่การโจมตีแบบนั้นพยายามใช้ (เทียบกับรายการ CISA KEV ใน kev.js)
+const RULE_CVES = new Map(RULES.filter((r) => r.cves).map((r) => [r.id, r.cves]));
+export function cvesForRules(rules) {
+  return [...new Set((rules || []).flatMap((r) => RULE_CVES.get(typeof r === 'string' ? r : r?.rule) || []))];
+}
 
 let canaryTokens = [];
 export function setCanaryTokens(tokens) {

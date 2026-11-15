@@ -4,6 +4,7 @@ import http from 'node:http';
 import https from 'node:https';
 import { db } from './db.js';
 import { DEFENSE } from './defense.js';
+import { cveReport, findCves, kevLoaded } from './kev.js';
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS scans (
@@ -412,12 +413,27 @@ const strip = (s) =>
     .replace(/\n\s*\n+/g, '\n')
     .trim();
 
-function zapAlert({ pluginId, risk, name, desc, solution, urls, count, cwe }) {
+/**
+ * ผูก CVE กับข้อค้นพบ แล้วเทียบกับรายการ CISA KEV
+ * raise = true: ถ้ามี CVE ที่ถูกโจมตีจริงอยู่ใน KEV ให้ปรับเป็นระดับสูง (ใช้กับผลที่ยืนยันว่าเว็บมีช่องโหว่นั้น เช่น จาก ZAP)
+ */
+export function attachCves(f, cves, { raise = false } = {}) {
+  if (!cves?.length) return f;
+  f.cves = cveReport(cves);
+  f.kevLoaded = kevLoaded();
+  if (raise && f.cves.some((c) => c.kev) && f.severity !== 'high') {
+    f.kevRaisedFrom = f.severity;
+    f.severity = 'high';
+  }
+  return f;
+}
+
+function zapAlert({ pluginId, risk, name, desc, solution, urls, count, cwe, cveText }) {
   const id = ZAP_MAP[pluginId];
   const atk = ATTACK_KB[id];
   const kb = atk ? null : KB[id];
   const d = atk ? DEFENSE[atk] : null;
-  return {
+  const f = {
     id: id || 'zap-' + pluginId,
     pluginId,
     severity: RISK[risk] || 'info',
@@ -434,6 +450,8 @@ function zapAlert({ pluginId, risk, name, desc, solution, urls, count, cwe }) {
     refs: d ? d.refs : null,
     fix: d ? null : kb ? null : strip(solution).slice(0, 600),
   };
+  // ZAP มักใส่ CVE ไว้ใน reference / other info (เช่น ไลบรารี JS ที่มีช่องโหว่, Log4Shell, Spring4Shell)
+  return attachCves(f, findCves(cveText), { raise: true });
 }
 
 export function parseZapReport(text) {
@@ -463,6 +481,7 @@ export function parseZapReport(text) {
             urls: [...new Set((a.instances || []).map((i) => `${i.method || 'GET'} ${i.uri}${i.param ? ` (ช่อง: ${i.param})` : ''}`))],
             count: Number(a.count) || (a.instances || []).length,
             cwe: a.cweid,
+            cveText: JSON.stringify(a),
           }),
         );
       }
@@ -498,6 +517,7 @@ export function parseZapReport(text) {
           urls: [...new Set(urls.map((u) => `${u.method} ${u.url}${u.param ? ` (ช่อง: ${u.param})` : ''}`))],
           count: Number(field('Instances')) || urls.length,
           cwe: field('CWE Id'),
+          cveText: b,
         }),
       );
     }

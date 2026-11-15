@@ -286,7 +286,7 @@ function feedRow(e, isNew = false) {
   return `<tr data-id="${e.id}" class="${isNew ? 'new' : ''}">
     <td class="time" title="${esc(fullTime(e.ts))}">${esc(new Date(e.ts).toLocaleTimeString('th-TH'))}<div class="hint hide-sm">${esc(new Date(e.ts).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' }))}</div></td>
     <td>${sevBadge(e.severity)}</td>
-    <td>${esc(label(e.type))}</td>
+    <td>${esc(label(e.type))}${e.kev?.length ? ' ' + kevBadge(true) : ''}</td>
     <td class="mono">${esc(e.ip)}</td>
     <td class="path mono hide-sm" title="${esc(req)}"><span class="muted">${esc(e.method || '')}</span> ${esc(req) || '<span class="muted">-</span>'}</td>
     <td>${actBadge(e.action)}</td>
@@ -390,6 +390,52 @@ const scanState = { kb: {}, current: null };
 const KIND_TH = { check: 'ตรวจครั้งเดียว', zap: 'รายงาน ZAP', session: 'เฝ้าขณะใช้งาน' };
 const scanBadge = (s) => `<span class="sev ${esc(s)}">${esc(SCAN_TH[s] || s)}</span>`;
 
+/* ---------- CISA KEV: CVE ที่ถูกโจมตีจริง ---------- */
+const KEV_PAGE = 'https://www.cisa.gov/known-exploited-vulnerabilities-catalog';
+const kevBadge = (small = false) => `<span class="kev-badge${small ? ' sm' : ''}" title="อยู่ในรายการ CISA KEV — มีคนใช้ช่องโหว่นี้โจมตีจริงแล้ว">CISA KEV</span>`;
+// cves = [{ id, kev: {vendor, product, name, desc, action, dateAdded, ransomware} | null }]
+function cveBlock(cves, loaded, intro = '') {
+  if (!cves?.length) return '';
+  const listed = cves.filter((c) => c.kev).length;
+  const row = (c) => {
+    const k = c.kev;
+    const links = `<a href="https://nvd.nist.gov/vuln/detail/${encodeURIComponent(c.id)}" target="_blank" rel="noopener noreferrer">NVD</a>${k ? ` · <a href="${KEV_PAGE}?search_api_fulltext=${encodeURIComponent(c.id)}" target="_blank" rel="noopener noreferrer">CISA KEV</a>` : ''}`;
+    if (!k) return `<li><b class="mono">${esc(c.id)}</b> <span class="hint">${loaded ? 'ไม่อยู่ในรายการ KEV' : 'ยังไม่ได้โหลดรายการ KEV'}</span> · ${links}</li>`;
+    return `<li><b class="mono">${esc(c.id)}</b> ${kevBadge(true)}${k.ransomware ? ' <span class="kev-badge sm ransom">ใช้ใน ransomware</span>' : ''}
+      <div>${esc([k.vendor, k.product].filter(Boolean).join(' '))}${k.name ? ` — ${esc(k.name)}` : ''}</div>
+      <div class="hint">CISA ยืนยันว่าถูกโจมตีจริงตั้งแต่ ${esc(thDate(k.dateAdded))}${k.action ? ` · สิ่งที่ CISA ให้ทำ: ${esc(k.action)}` : ''}</div>
+      <div>${links}</div></li>`;
+  };
+  return `<div class="kev-box${listed ? ' hit' : ''}"><b>${listed ? `🚨 ช่องโหว่ที่ถูกโจมตีจริง (CISA KEV) ${listed} รายการ` : 'ช่องโหว่ (CVE) ที่เกี่ยวข้อง'}</b>
+    ${intro ? `<div class="hint">${esc(intro)}</div>` : ''}<ul>${cves.map(row).join('')}</ul></div>`;
+}
+function thDate(d) {
+  const t = Date.parse(d);
+  return Number.isFinite(t) ? new Date(t).toLocaleDateString('th-TH', { dateStyle: 'medium' }) : d || '-';
+}
+
+async function loadKevStatus() {
+  const el = $('#kev-status');
+  if (!el) return;
+  let k;
+  try {
+    k = await api('/api/kev');
+  } catch {
+    return;
+  }
+  if (!k.enabled) {
+    el.innerHTML = 'ปิดการเทียบกับรายการ CISA KEV ไว้ (config: kev.enabled)';
+    return;
+  }
+  el.innerHTML = `<span>${
+    k.loaded
+      ? `เทียบ CVE กับรายการ <a href="${KEV_PAGE}" target="_blank" rel="noopener noreferrer">CISA KEV</a> (ช่องโหว่ที่ถูกโจมตีจริง) ${fmtN(k.count)} รายการ · ฉบับวันที่ ${esc(thDate(k.released))}`
+      : `ยังไม่ได้โหลดรายการ <a href="${KEV_PAGE}" target="_blank" rel="noopener noreferrer">CISA KEV</a>${k.updating ? ' — กำลังโหลด…' : ''}`
+  }${k.error ? ` <span class="bad">(อัปเดตไม่สำเร็จ: ${esc(k.error)})</span>` : ''}</span>
+    <button type="button" class="btn small" id="kev-refresh" ${k.updating ? 'disabled' : ''}>อัปเดตตอนนี้</button>`;
+  if (k.updating) setTimeout(loadKevStatus, 3000);
+}
+
 async function loadScans() {
   const r = await api('/api/scans');
   scanState.kb = r.kb;
@@ -481,10 +527,12 @@ function renderScan(s) {
         issues
           .map(
             (f) => `<details class="finding">
-          <summary>${scanBadge(f.severity)}<span><b>${esc(f.title)}</b>${f.zapName && f.zapName !== f.title ? ` <span class="hint">· ${esc(f.zapName)}</span>` : ''}</span><span class="d">${esc(f.detail || '')}</span></summary>
+          <summary>${scanBadge(f.severity)}<span><b>${esc(f.title)}</b>${f.cves?.some((c) => c.kev) ? ' ' + kevBadge(true) : ''}${f.zapName && f.zapName !== f.title ? ` <span class="hint">· ${esc(f.zapName)}</span>` : ''}</span><span class="d">${esc(f.detail || '')}</span></summary>
           <div class="body">
             ${kbWhy(f) ? `<div><b>ทำไมต้องสนใจ</b><div>${esc(kbWhy(f))}</div></div>` : ''}
             ${f.urls?.length ? `<div><b>พบที่</b><ul class="mono">${f.urls.map((u) => `<li>${esc(u)}</li>`).join('')}${f.count > f.urls.length ? `<li>…อีก ${f.count - f.urls.length} จุด</li>` : ''}</ul></div>` : ''}
+            ${f.kevRaisedFrom ? `<div class="hint">ปรับจากระดับ${esc(SCAN_TH[f.kevRaisedFrom] || f.kevRaisedFrom)}เป็นระดับสูง เพราะมี CVE ที่ CISA ยืนยันว่าถูกโจมตีจริง — ควรแก้ข้อนี้ก่อน</div>` : ''}
+            ${cveBlock(f.cves, f.kevLoaded, s.kind === 'session' ? 'CVE ที่การโจมตีแบบนี้พยายามใช้ — เว็บไม่ได้มีช่องโหว่นี้เสมอไป' : '')}
             ${fixBlock(f.id, f)}
             ${refLinks(f)}
           </div></details>`,
@@ -557,6 +605,17 @@ drop.addEventListener('drop', (e) => {
   e.preventDefault();
   drop.classList.remove('over');
   importZap(e.dataTransfer.files[0]);
+});
+
+$('#kev-status').addEventListener('click', async (e) => {
+  const b = e.target.closest('#kev-refresh');
+  if (!b) return;
+  b.disabled = true;
+  b.textContent = 'กำลังโหลด…';
+  const k = await api('/api/kev/refresh', { method: 'POST' }).catch((err) => ({ error: err.message }));
+  if (k.error) toast({ title: 'อัปเดตรายการ CISA KEV ไม่สำเร็จ', body: k.error, color: 'var(--sev-critical)' });
+  else toast({ title: `อัปเดตรายการ CISA KEV แล้ว (${fmtN(k.count)} รายการ)`, color: 'var(--good)' });
+  loadKevStatus();
 });
 
 $('#scan-history').addEventListener('click', async (e) => {
@@ -806,7 +865,7 @@ function scheduleOverview() {
 
 /* ---------- drawer ---------- */
 async function openEvent(id) {
-  const { event: e, defense: d, blocked, ipScore } = await api(`/api/events/${id}`);
+  const { event: e, defense: d, cves, kevLoaded, blocked, ipScore } = await api(`/api/events/${id}`);
   $('#d-title').innerHTML = `${sevBadge(e.severity)} &nbsp;${esc(label(e.type))}`;
   const rawReq = `${e.method || ''} ${e.path || ''}${e.query ? '?' + e.query : ''}`.trim();
   const decoded = readable(rawReq);
@@ -830,6 +889,7 @@ async function openEvent(id) {
     <div><h3>หลักฐาน (ส่วนที่ตรงกับกฎ)</h3><pre class="code">${esc(e.evidence || '-')}</pre></div>
     ${e.body ? `<div><h3>Body (ปิดบังรหัสผ่าน/โทเคนแล้ว)</h3><pre class="code">${esc(e.body)}</pre></div>` : ''}
     <div><h3>Headers</h3><pre class="code">${esc(headers || '-')}</pre></div>
+    ${cveBlock(cves, kevLoaded, 'CVE ที่คำขอนี้พยายามโจมตี — ถ้าเว็บไม่ได้ใช้ซอฟต์แวร์นั้น การโจมตีจะไม่สำเร็จ แต่ถ้าใช้อยู่ ให้รีบอัปเดต')}
     <div class="defense">
       <h3>🛡️ วิธีป้องกัน: ${esc(d.label)}</h3>
       <div>${esc(d.what)}</div>
@@ -1248,6 +1308,7 @@ async function boot() {
   await loadNotifs();
   await loadCollector().catch(() => {});
   loadScans().catch(() => {});
+  loadKevStatus();
   loadSession().catch(() => {});
   connect();
   setInterval(() => collector?.agents.length && renderCollector(), 30_000); // อัปเดต "ติดต่อล่าสุด"

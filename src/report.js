@@ -1,12 +1,29 @@
 // รายงานผลตรวจความปลอดภัยเว็บ แบบพร้อมพิมพ์ (A4) / บันทึกเป็น PDF จากเบราว์เซอร์
 import { KB } from './scans.js';
 import { DEFENSE } from './defense.js';
+import { kevLink, nvdLink } from './kev.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const SEV_TH = { high: 'สูง', medium: 'กลาง', low: 'ต่ำ', info: 'ข้อมูล', pass: 'ผ่าน' };
 const KIND_TH = { check: 'ตรวจหน้าเว็บครั้งเดียว (Sentinel)', zap: 'นำเข้าจากรายงาน OWASP ZAP', session: 'เฝ้าขณะใช้งาน (Sentinel)' };
 const GRADE_NOTE = { A: 'ดีมาก', B: 'ดี มีจุดเล็กน้อยควรปรับ', C: 'พอใช้ ควรแก้ข้อระดับกลาง', D: 'ควรแก้โดยเร็ว', F: 'มีปัญหาร้ายแรง แก้ก่อนใช้งานจริง' };
 const thTime = (ts) => new Date(ts).toLocaleString('th-TH', { dateStyle: 'long', timeStyle: 'short' });
+
+// CVE ที่เกี่ยวข้อง + สถานะในรายการ CISA KEV (ช่องโหว่ที่ถูกโจมตีจริง)
+function cveSection(f) {
+  if (!f.cves?.length) return '';
+  const listed = f.cves.filter((c) => c.kev).length;
+  const row = (c) => {
+    const k = c.kev;
+    const links = `<a href="${esc(nvdLink(c.id))}">NVD</a>${k ? ` · <a href="${esc(kevLink(c.id))}">CISA KEV</a>` : ''}`;
+    if (!k) return `<li><b>${esc(c.id)}</b> — ${f.kevLoaded ? 'ไม่อยู่ในรายการ KEV' : 'ยังไม่ได้โหลดรายการ KEV ตอนตรวจ'} · ${links}</li>`;
+    return `<li><b>${esc(c.id)}</b> <span class="kev">CISA KEV</span>${k.ransomware ? ' <span class="kev ransom">ใช้ใน ransomware</span>' : ''} — ${esc([k.vendor, k.product].filter(Boolean).join(' '))}${k.name ? `: ${esc(k.name)}` : ''}
+      <br><span class="muted">CISA ยืนยันว่าถูกโจมตีจริงตั้งแต่ ${esc(k.dateAdded)}${k.action ? ` · สิ่งที่ CISA ให้ทำ: ${esc(k.action)}` : ''}</span> · ${links}</li>`;
+  };
+  return `<h4>${listed ? `ช่องโหว่ที่ถูกโจมตีจริง (CISA KEV) ${listed} รายการ` : 'ช่องโหว่ (CVE) ที่เกี่ยวข้อง'}</h4>
+    ${f.kevRaisedFrom ? `<p class="muted">ปรับจากระดับ${esc(SEV_TH[f.kevRaisedFrom] || f.kevRaisedFrom)}เป็นระดับสูง เพราะอยู่ในรายการ CISA KEV</p>` : ''}
+    <ul class="refs">${f.cves.map(row).join('')}</ul>`;
+}
 
 function finding(f, i) {
   const kb = KB[f.id];
@@ -22,11 +39,12 @@ function finding(f, i) {
         : '';
   const refs = f.refs || kb?.refs || (f.attack && DEFENSE[f.attack]?.refs) || [];
   return `<section class="f">
-    <h3><span class="n">${i}</span><span class="sev ${esc(f.severity)}">${esc(SEV_TH[f.severity] || f.severity)}</span> ${esc(f.title)}</h3>
+    <h3><span class="n">${i}</span><span class="sev ${esc(f.severity)}">${esc(SEV_TH[f.severity] || f.severity)}</span> ${esc(f.title)}${f.cves?.some((c) => c.kev) ? ' <span class="kev">CISA KEV</span>' : ''}</h3>
     ${f.zapName && f.zapName !== f.title ? `<p class="muted">ZAP: ${esc(f.zapName)}</p>` : ''}
     ${f.detail ? `<p><b>รายละเอียด:</b> ${esc(f.detail)}</p>` : ''}
     ${why ? `<h4>ความเสี่ยง</h4><p>${esc(why)}</p>` : ''}
     ${f.urls?.length ? `<h4>พบที่</h4><ul class="mono">${f.urls.map((u) => `<li>${esc(u)}</li>`).join('')}${f.count > f.urls.length ? `<li>…และอีก ${f.count - f.urls.length} จุด</li>` : ''}</ul>` : ''}
+    ${cveSection(f)}
     ${fixes}
     ${refs.length ? `<h4>อ้างอิง</h4><ul class="refs">${refs.map((r) => `<li><a href="${esc(r)}">${esc(r)}</a></li>`).join('')}</ul>` : ''}
   </section>`;
@@ -89,6 +107,8 @@ export function renderScanReport(s) {
   .muted { color: var(--ink2); }
   .refs { font-size: 11px; word-break: break-all; }
   .refs a { color: #2a78d6; }
+  .kev { display: inline-block; font-size: 10.5px; font-weight: 700; padding: 0 6px; border-radius: 999px; color: #fff; background: var(--high); vertical-align: 1px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .kev.ransom { background: var(--ink); }
   .passes li::marker { content: '✓  '; color: var(--pass); }
   .sign { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 40px; break-inside: avoid; }
   .sign div { border-top: 1px solid var(--ink); padding-top: 4px; text-align: center; color: var(--ink2); font-size: 12px; }
