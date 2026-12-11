@@ -621,7 +621,7 @@ function fixBlock(id, f) {
       <div class="fix-tabs" role="tablist"><button type="button" class="on" data-fix="nextjs">Next.js</button><button type="button" data-fix="iis">IIS / ASP.NET</button></div>
       <div class="cmd"><pre class="code mono" data-fix-nextjs="${esc(kb.nextjs)}" data-fix-iis="${esc(kb.iis)}">${esc(kb.nextjs)}</pre><button type="button" class="btn small" data-copy-fix>คัดลอก</button></div></div>`;
   }
-  if (f.fix) return `<div><b>วิธีแก้ (จาก ZAP)</b><div class="hint">${esc(f.fix)}</div></div>`;
+  if (f.fix) return `<div><b>วิธีแก้${f.templateId ? ' (จาก nuclei)' : f.zapName ? ' (จาก ZAP)' : ''}</b><div class="hint">${esc(f.fix)}</div></div>`;
   return '';
 }
 
@@ -637,7 +637,7 @@ function renderScan(s) {
     <div class="scan-head">
       <div class="grade ${esc(s.grade)}">${esc(s.grade)}</div>
       <div class="t"><b class="mono">${esc(s.target)}</b>
-        <div class="hint">${s.kind === 'session' ? `เฝ้าขณะใช้งาน ${Math.max(1, Math.round((s.meta?.durationMs || 0) / 60000))} นาที · ${fmtN(s.meta?.pages?.filter((p) => p.kind === 'page').length)} หน้า · ${fmtN(s.meta?.requests)} คำขอ · การโจมตีที่ตรวจพบ ${fmtN(s.meta?.attacks)} ครั้ง` : s.kind === 'zap' ? `จากรายงาน ZAP${s.meta?.generated ? ' · สร้างเมื่อ ' + esc(s.meta.generated) : ''}` : `ตรวจโดย Sentinel · HTTP ${esc(s.meta?.status)}${s.meta?.chain?.length > 1 ? ` · redirect ${s.meta.chain.length - 1} ครั้ง` : ''}`} · ${esc(fullTime(s.ts))}</div>
+        <div class="hint">${s.kind === 'session' ? `เฝ้าขณะใช้งาน ${Math.max(1, Math.round((s.meta?.durationMs || 0) / 60000))} นาที · ${fmtN(s.meta?.pages?.filter((p) => p.kind === 'page').length)} หน้า · ${fmtN(s.meta?.requests)} คำขอ · การโจมตีที่ตรวจพบ ${fmtN(s.meta?.attacks)} ครั้ง` : s.kind === 'zap' ? `จากรายงาน ZAP${s.meta?.generated ? ' · สร้างเมื่อ ' + esc(s.meta.generated) : ''}` : s.kind === 'exploit' ? `⚡ ยิงทดสอบ active ด้วย ${esc(s.meta?.engine || 'nuclei')} · ${s.counts.high ? `ยืนยันเจาะได้ ${fmtN(s.counts.high + (s.counts.medium || 0))} จุด` : 'ไม่พบช่องโหว่ที่เจาะได้'}` : `ตรวจโดย Sentinel · HTTP ${esc(s.meta?.status)}${s.meta?.chain?.length > 1 ? ` · redirect ${s.meta.chain.length - 1} ครั้ง` : ''}`} · ${esc(fullTime(s.ts))}</div>
         <div class="hint">คะแนน ${s.score}/100 — ${esc(gradeNote)}</div></div>
       <a class="btn" href="/report/scan/${s.id}${state.token ? `?token=${encodeURIComponent(state.token)}` : ''}" target="_blank" rel="noopener">🖨 พิมพ์รายงาน</a>
       ${s.kind === 'check' ? `<button type="button" class="btn" data-recheck="${esc(s.target)}">↻ ตรวจอีกครั้ง</button>` : ''}
@@ -706,6 +706,80 @@ $('#scan-card').addEventListener('click', (e) => {
   if (!re) return;
   e.stopPropagation();
   runCheck(re.dataset.recheck);
+});
+
+/* ---------- ⚡ ยิงทดสอบช่องโหว่ (active) ---------- */
+let exploitState = { running: false };
+async function loadExploit() {
+  const body = $('#exploit-body');
+  if (!body) return;
+  let st;
+  try {
+    st = await api('/api/exploit');
+  } catch {
+    return;
+  }
+  exploitState.running = Boolean(st.running);
+  if (!st.enabled) {
+    body.innerHTML = `<div class="hint">ปิดการยิงทดสอบไว้ — เปิดด้วย <span class="mono">"exploit": { "enabled": true }</span> ใน <span class="mono">config.json</span> แล้วใส่ staging ของคุณใน <span class="mono">allowedTargets</span></div>`;
+    return;
+  }
+  if (!st.nuclei.found) {
+    body.innerHTML = `<div class="callout"><b>ยังไม่พบ nuclei บนเครื่องนี้</b> (เป็น engine ที่ใช้ยิงจริง) — ติดตั้งก่อนด้วยวิธีใดวิธีหนึ่ง:
+      <div class="cmd"><pre class="code mono">winget install ProjectDiscovery.nuclei</pre><button class="btn small" data-copy="winget install ProjectDiscovery.nuclei">คัดลอก</button></div>
+      <div class="cmd"><pre class="code mono">go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest</pre><button class="btn small" data-copy="go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest">คัดลอก</button></div>
+      หรือดาวน์โหลดไฟล์ exe จาก <a href="https://github.com/projectdiscovery/nuclei/releases" target="_blank" rel="noopener noreferrer">GitHub releases</a> แล้วชี้ path ด้วย <span class="mono">exploit.nucleiPath</span> · ติดตั้งแล้วกด <button type="button" class="btn small" id="exploit-recheck">ตรวจอีกครั้ง</button></div>`;
+    return;
+  }
+  const allow = st.allowedTargets || [];
+  body.innerHTML = `
+    <div class="hint">engine: nuclei ${esc(st.nuclei.version)} · ระดับ ${esc(st.config.severity)}${st.config.onlyFeedCves ? ' · เฉพาะ CVE ในฟีด' : ''} · ${st.config.rateLimit}/วิ · หยุดใน ${st.config.timeoutMin} นาที</div>
+    ${allow.length ? '' : '<div class="danger-note" style="margin-top:8px">ยังไม่ได้ตั้ง <span class="mono">allowedTargets</span> — เพิ่ม host ของ staging ก่อนถึงจะยิงได้</div>'}
+    <form class="inline-form" id="exploit-form" style="margin-top:10px">
+      <input id="exploit-target" list="exploit-allow" placeholder="เป้าหมาย เช่น http://staging.myapp.local" aria-label="เป้าหมายที่จะยิง" ${allow.length ? '' : 'disabled'} required>
+      <datalist id="exploit-allow">${allow.map((a) => `<option value="${esc(a)}">`).join('')}</datalist>
+      <button class="btn danger" id="exploit-go" ${allow.length && !exploitState.running ? '' : 'disabled'}>${exploitState.running ? 'กำลังยิง…' : '⚡ ยิงทดสอบ'}</button>
+      ${exploitState.running ? '<button type="button" class="btn" id="exploit-stop">หยุด</button>' : ''}
+    </form>
+    <label class="confirm-line"><input type="checkbox" id="exploit-confirm"> ฉันยืนยันว่าได้รับอนุญาตให้ทดสอบระบบนี้ (staging/UAT ของเรา หรือได้รับความยินยอมเป็นลายลักษณ์อักษร)</label>
+    ${exploitState.running ? `<div class="exploit-run"><span class="dot"></span> กำลังยิง <b>${esc(st.running.target)}</b> — อาจใช้เวลาหลายนาที ผลจะมาที่ "ประวัติการตรวจ" ด้านบนเมื่อเสร็จ</div>` : ''}`;
+}
+
+async function runExploit(target) {
+  if (!$('#exploit-confirm')?.checked) return toast({ title: 'ต้องยืนยันสิทธิ์ก่อน', body: 'ติ๊กยืนยันว่าได้รับอนุญาตให้ทดสอบระบบนี้', color: 'var(--sev-high)' });
+  const go = $('#exploit-go');
+  if (go) {
+    go.disabled = true;
+    go.textContent = 'กำลังยิง…';
+  }
+  try {
+    const scan = await api('/api/exploit/run', { method: 'POST', body: { target, confirm: true } });
+    toast({ title: scan.counts.high ? `พบช่องโหว่ที่เจาะได้ ${scan.counts.high} จุด` : 'ไม่พบช่องโหว่ที่เจาะได้ 👍', body: esc(scan.target), color: scan.counts.high ? 'var(--sev-critical)' : 'var(--good)' });
+    await loadScans();
+    const full = await api(`/api/scans/${scan.id}`);
+    renderScan(full);
+    $('#scan-result').scrollIntoView({ behavior: 'smooth' });
+  } catch (err) {
+    toast({ title: 'ยิงทดสอบไม่สำเร็จ', body: err.message, color: 'var(--sev-critical)' });
+  } finally {
+    loadExploit();
+  }
+}
+
+$('#exploit-card').addEventListener('click', (e) => {
+  if (e.target.closest('#exploit-recheck')) return loadExploit();
+  if (e.target.closest('#exploit-stop')) return void api('/api/exploit/stop', { method: 'POST' }).then(loadExploit);
+  const copy = e.target.closest('[data-copy]');
+  if (copy) {
+    navigator.clipboard?.writeText(copy.dataset.copy);
+    toast({ title: 'คัดลอกแล้ว', color: 'var(--good)' });
+  }
+});
+$('#exploit-card').addEventListener('submit', (e) => {
+  if (e.target.id !== 'exploit-form') return;
+  e.preventDefault();
+  const t = $('#exploit-target').value.trim();
+  if (t) runExploit(t);
 });
 
 async function importZap(file) {
@@ -1324,6 +1398,11 @@ function connect() {
     });
     beep(top.exploited);
   });
+  es.addEventListener('exploit', (m) => {
+    const { phase } = JSON.parse(m.data);
+    loadExploit().catch(() => {});
+    if (phase === 'done') loadScans().catch(() => {});
+  });
   es.addEventListener('sigfeed', (m) => {
     const st = JSON.parse(m.data);
     loadVulns(); // อัปเดตป้าย "ตรวจจับได้แล้ว"
@@ -1529,6 +1608,7 @@ async function boot() {
   await loadNotifs();
   await loadCollector().catch(() => {});
   loadScans().catch(() => {});
+  loadExploit().catch(() => {});
   loadKevStatus();
   loadVulns();
   loadSession().catch(() => {});

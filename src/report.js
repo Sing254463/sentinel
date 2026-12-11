@@ -5,7 +5,7 @@ import { kevLink, nvdLink } from './kev.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const SEV_TH = { high: 'สูง', medium: 'กลาง', low: 'ต่ำ', info: 'ข้อมูล', pass: 'ผ่าน' };
-const KIND_TH = { check: 'ตรวจหน้าเว็บครั้งเดียว (Sentinel)', zap: 'นำเข้าจากรายงาน OWASP ZAP', session: 'เฝ้าขณะใช้งาน (Sentinel)' };
+const KIND_TH = { check: 'ตรวจหน้าเว็บครั้งเดียว (Sentinel)', zap: 'นำเข้าจากรายงาน OWASP ZAP', session: 'เฝ้าขณะใช้งาน (Sentinel)', exploit: 'ยิงทดสอบช่องโหว่ active (nuclei)' };
 const GRADE_NOTE = { A: 'ดีมาก', B: 'ดี มีจุดเล็กน้อยควรปรับ', C: 'พอใช้ ควรแก้ข้อระดับกลาง', D: 'ควรแก้โดยเร็ว', F: 'มีปัญหาร้ายแรง แก้ก่อนใช้งานจริง' };
 const thTime = (ts) => new Date(ts).toLocaleString('th-TH', { dateStyle: 'long', timeStyle: 'short' });
 
@@ -35,7 +35,7 @@ function finding(f, i) {
          ${kb.nextjs ? `<div class="fx"><span>Next.js</span><pre>${esc(kb.nextjs)}</pre></div>` : ''}
          ${kb.iis ? `<div class="fx"><span>IIS / ASP.NET</span><pre>${esc(kb.iis)}</pre></div>` : ''}`
       : f.fix
-        ? `<h4>วิธีแก้ (จาก ZAP)</h4><p>${esc(f.fix)}</p>`
+        ? `<h4>วิธีแก้${f.templateId ? ' (จาก nuclei)' : f.zapName ? ' (จาก ZAP)' : ''}</h4><p>${esc(f.fix)}</p>`
         : '';
   const refs = f.refs || kb?.refs || (f.attack && DEFENSE[f.attack]?.refs) || [];
   return `<section class="f">

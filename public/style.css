@@ -431,3 +431,12 @@ pre.code { margin: 0; padding: 10px 12px; background: var(--surface-2); border-r
 .pageno { width: 3.2em; text-align: center; border: 1px solid var(--border); background: var(--surface); color: var(--ink); border-radius: 7px; padding: 3px 4px; font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .pageno::-webkit-inner-spin-button { opacity: 1; }
 .pager .btn:disabled { opacity: 0.45; cursor: default; }
+
+/* ---------- ⚡ ยิงทดสอบช่องโหว่ (active) ---------- */
+.danger-note { border: 1px solid color-mix(in srgb, var(--sev-critical) 50%, var(--border)); background: color-mix(in srgb, var(--sev-critical) 7%, var(--surface)); border-radius: 10px; padding: 10px 12px; font-size: 12.5px; line-height: 1.6; }
+.danger-note b { color: var(--sev-critical); }
+.confirm-line { display: flex; align-items: flex-start; gap: 8px; font-size: 12.5px; color: var(--ink-2); margin-top: 8px; cursor: pointer; }
+.confirm-line input { margin-top: 2px; flex: none; }
+.exploit-run { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; }
+.exploit-run .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--sev-high); animation: pulse 1.6s infinite; flex: none; }
+#exploit-target:disabled { opacity: 0.55; }

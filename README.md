@@ -58,10 +58,24 @@ npm run app        # เปิดแอป — ครั้งแรกจะส
 
 > **ไฟล์ตั้งค่า:** `config.example.json` คือแม่แบบที่อยู่ใน git · `config.json` คือไฟล์ที่ใช้จริง (มี API key / token แจ้งเตือน) อยู่ใน `.gitignore` จึงไม่ถูก push ขึ้น GitHub/GitLab — ถ้ายังไม่มี Sentinel จะคัดลอกจากแม่แบบให้เองตอนรันครั้งแรก · ถ้าจะเพิ่มค่าตั้งใหม่ที่ควรแชร์ ให้แก้ใน `config.example.json`
 
-### เรื่อง exe กับ Smart App Control
+### สร้างไฟล์ `.exe` (Windows portable)
 
-`npm run dist` สร้าง `dist/Sentinel-x.y.z-portable.exe` ได้ แต่เครื่องที่เปิด **Smart App Control** ของ Windows 11 จะบล็อก exe ที่ไม่ได้เซ็นด้วยใบรับรอง
-ทางลัดที่แอปสร้างให้จึงเปิดผ่าน `electron.exe` (ซึ่งเซ็นแล้ว) แทน — หน้าตาและการทำงานเหมือนกันทุกอย่าง
+ทำให้ Sentinel เป็นไฟล์ `.exe` ไฟล์เดียว เอาไปวางเครื่องไหนก็ดับเบิลคลิกเปิดได้ โดยไม่ต้องติดตั้ง Node.js
+
+```bash
+npm install          # ครั้งแรกครั้งเดียว (ต้องมี Node.js ≥ 22.13)
+npm run dist         # สร้างไอคอน แล้ว build ด้วย electron-builder --win
+```
+
+- ผลลัพธ์อยู่ที่ **`dist/Sentinel-<เวอร์ชัน>-portable.exe`** (เช่น `dist/Sentinel-0.2.0-portable.exe`) — เป็น **portable** (ไฟล์เดียว ไม่มีตัวติดตั้ง)
+- รุ่นที่ build คือ Windows x64 · ปรับ target/ไอคอน/ไฟล์ที่รวมเข้าไปได้ที่ `build` ใน `package.json`
+- `config.json` จริงและโฟลเดอร์ `data/` **ไม่ถูกรวมเข้า exe** (ตอนรันแอปใช้ `%APPDATA%\Sentinel\`) — ปลอดภัย ไม่ติด API key/token ไปกับไฟล์ที่แจกจ่าย
+- ฟีเจอร์ **ยิงทดสอบช่องโหว่** เรียก `nuclei` ซึ่งเป็นโปรแกรมภายนอก — ตัว exe **ไม่ได้รวม nuclei** มาด้วย เครื่องปลายทางต้องติดตั้ง nuclei เองถ้าจะใช้ฟีเจอร์นี้
+
+#### เรื่อง exe กับ Smart App Control
+
+เครื่องที่เปิด **Smart App Control** ของ Windows 11 จะบล็อก exe ที่ไม่ได้เซ็นด้วยใบรับรอง
+ทางลัดที่แอปสร้างให้ (`npm run app`) จึงเปิดผ่าน `electron.exe` (ซึ่งเซ็นแล้ว) แทน — หน้าตาและการทำงานเหมือนกันทุกอย่าง
 ไฟล์ portable exe ยังนำไปใช้บนเครื่องที่ไม่ได้เปิด Smart App Control ได้
 
 > ไม่แนะนำให้ปิด Smart App Control เพื่อรัน exe — บน Windows 11 ปิดแล้วจะเปิดกลับไม่ได้ถ้าไม่รีเซ็ตเครื่อง
@@ -152,6 +166,30 @@ Sentinel ดาวน์โหลด [CISA Known Exploited Vulnerabilities](http
 - เก็บไว้ที่ `data/vuln-feed.json` ไม่มีอินเทอร์เน็ตก็ยังดูรายการเดิมได้ · ดาวน์โหลดอย่างเดียว ไม่ส่งข้อมูลของเราออกไป
 - ตั้งค่าใน `config.json` → `vulnFeed`: `days` (ย้อนหลังกี่วัน), `refreshHours`, `watch`, `alert`, `rss` (เพิ่มฟีดข่าวเองได้)
   และ `nvdApiKey` ([ขอฟรี](https://nvd.nist.gov/developers/request-an-api-key) — ไม่ใส่ก็ได้ แต่ NVD จำกัด 5 คำขอ/30 วินาที การโหลดครั้งแรกจึงใช้เวลาราว 1 นาที)
+
+## ⚡ ยิงทดสอบช่องโหว่ (Active) — สำหรับ IT/Dev ตรวจก่อน deploy
+
+การ์ด **ข่าวช่องโหว่ใหม่** บอกว่า "มีช่องโหว่อะไรบ้าง" ส่วนการ์ด **ยิงทดสอบช่องโหว่** ตอบว่า "ระบบของเราโดนตัวไหนจริง ๆ" — ยิง payload จริงไปที่เป้าหมายเพื่อ **ยืนยันว่าเจาะได้จริง** จะได้อุดก่อน deploy หรือก่อนส่งมอบให้ลูกค้า (ก่อน Hacker มาถึง)
+
+> ⚠️ **ใช้กับ staging / UAT ที่คุณได้รับอนุญาตให้ทดสอบเท่านั้น** — การยิงแบบนี้รันโค้ด/อัปโหลดไฟล์จริงบนเป้าหมาย การยิงระบบที่ไม่ได้รับอนุญาตผิดกฎหมาย
+
+- **Engine: [nuclei](https://github.com/projectdiscovery/nuclei)** (ProjectDiscovery) — ยิงจริงและยืนยันช่องโหว่จริง ใช้ฐานลายเซ็นเดียวกับที่ฟีดดึงมาอัปเดตตัวตรวจจับ มีคนดูแล template ให้ตลอด ต้องติดตั้ง nuclei แยก (การ์ดจะแสดงวิธีติดตั้ง เช่น `winget install ProjectDiscovery.nuclei` ให้เองถ้ายังไม่พบ)
+- **เป้าหมายคือยืนยันเพื่อเอาไปแก้** ไม่ได้ฝัง backdoor ค้างไว้ — ผลที่พบจะเข้า **ประวัติการตรวจ** และ **พิมพ์รายงาน PDF** ได้ พร้อมวิธีแก้ (ภาษาไทย) และป้าย CISA KEV / ใช้ใน ransomware
+- **ด่านกันพลาด 4 ชั้น:** ต้องเปิด `exploit.enabled` · เป้าหมายต้องอยู่ใน `allowedTargets` (allowlist ของ host ที่อนุญาต) · ต้องติ๊กยืนยันสิทธิ์ทุกครั้ง · บันทึก log ทุกการยิงที่ `data/exploit-runs.log`
+- **เปิดใช้:** ใน `config.json` → `exploit` ตั้ง `"enabled": true` แล้วใส่ host ของ staging ใน `allowedTargets` เช่น
+
+  ```json
+  "exploit": {
+    "enabled": true,
+    "allowedTargets": ["staging.myapp.local", "http://10.0.0.5:8080"],
+    "severity": "critical,high",
+    "onlyFeedCves": false,
+    "rateLimit": 150,
+    "timeoutMin": 20
+  }
+  ```
+
+  ปรับได้: `nucleiPath` (ชี้ที่ตั้ง nuclei เองถ้าไม่ได้อยู่ใน PATH), `tags` (จำกัดชนิด เช่น `"iis,aspnet"`), `onlyFeedCves` (ยิงเฉพาะ CVE ที่อยู่ในฟีด = ถูกโจมตีจริง + ตรงกับซอฟต์แวร์ที่เฝ้า), `rateLimit` (ลดลงถ้า staging บอบบาง), `timeoutMin` (หยุดถ้ายิงเกินเวลา)
 
 ## เฝ้า server โดยไม่ต้องติดตั้ง Sentinel บน server (Agent) — แนะนำ
 
@@ -297,6 +335,7 @@ fetch('http://127.0.0.1:9000/api/ingest', {
 | `src/kev.js` | รายการ CISA KEV (CVE ที่ถูกโจมตีจริง) |
 | `src/vulnfeed.js` | ข่าวช่องโหว่ใหม่: NVD + CISA KEV + GitHub Advisories + RSS |
 | `src/sigfeed.js` | ดึงลายเซ็นตรวจจับของ CVE ใหม่จาก nuclei-templates มาอัปเดต `detector.js` |
+| `src/exploit.js` | ⚡ ยิงทดสอบช่องโหว่ active (nuclei) บน staging/UAT — allowlist + ยืนยันสิทธิ์ + log |
 | `src/logwatch.js` | อ่าน access log แบบเรียลไทม์ |
 | `src/dashboard.js` | API + สตรีมสด (SSE) + ingest |
 | `src/server.js` | เริ่มทุกส่วน (ใช้ร่วมกันระหว่าง `npm start` และแอป desktop) |

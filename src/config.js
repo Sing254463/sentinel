@@ -70,6 +70,18 @@ const DEFAULTS = {
   // ดึง "ลายเซ็นตรวจจับ" ของ CVE ใหม่ (ที่ถูกโจมตีจริง + ตรงกับซอฟต์แวร์ที่เฝ้า) จาก nuclei-templates
   // มาเพิ่มเข้าตัวตรวจจับอัตโนมัติ เพื่อให้ดักการโจมตี CVE ใหม่ได้โดยไม่ต้องอัปเดตโปรแกรม
   sigFeed: { enabled: true, refreshHours: 6, maxPerRun: 12 },
+  // ⚠️ ยิงทดสอบช่องโหว่แบบ active (ใช้ nuclei เป็น engine) — สำหรับ IT/Dev ตรวจ staging/UAT ก่อน deploy
+  // ยิงได้เฉพาะ host ใน allowedTargets เท่านั้น (ต้องเป็นระบบที่คุณได้รับอนุญาตให้ทดสอบ) · ปิดเป็นค่าเริ่มต้น
+  exploit: {
+    enabled: false,
+    nucleiPath: '', // เว้นว่าง = หา nuclei ใน PATH เอง
+    allowedTargets: [], // host/origin ที่อนุญาตให้ยิง เช่น ["staging.myapp.local", "http://10.0.0.5:8080"] — ว่าง = ยิงไม่ได้
+    severity: 'critical,high',
+    tags: '', // จำกัดชนิด เช่น "iis,aspnet,apache" (ว่าง = ตาม severity)
+    onlyFeedCves: false, // true = ยิงเฉพาะ CVE ที่อยู่ในฟีด (ถูกโจมตีจริง + ตรงกับซอฟต์แวร์ที่เฝ้า)
+    rateLimit: 150, // คำขอต่อวินาที (ลดลงถ้า staging บอบบาง)
+    timeoutMin: 20, // หยุดถ้ายิงเกินเวลานี้
+  },
   desktop: { notify: true, notifyMinSeverity: 'high', openAtLogin: false, startHidden: false },
 };
 

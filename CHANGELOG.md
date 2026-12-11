@@ -28,10 +28,21 @@
 - **แจ้งเตือนช่องโหว่ใหม่** (LINE / Discord / Telegram / webhook + แจ้งเตือน Windows) เมื่อมีรายการใหม่ที่ตรงกับซอฟต์แวร์ที่เฝ้าและสำคัญจริง — รวมเป็นข้อความเดียวต่อรอบ และรอบแรกที่เปิดโปรแกรมจะไม่แจ้งย้อนหลังทั้งกอง
 - **หน้ารายละเอียดเหตุการณ์** แสดงคำสั่งที่ยิงมาเต็ม ๆ (ถอดรหัส + ต้นฉบับ), หลักฐานส่วนที่ตรงกับกฎ, Body, Headers, กฎที่ตรง และวิธีป้องกัน
 
+### เพิ่ม — ⚡ ยิงทดสอบช่องโหว่ (Active / Pre-flight) สำหรับ IT/Dev
+
+สำหรับตรวจ staging/UAT ว่า "ระบบของเราโดนช่องโหว่ตัวไหนจริง ๆ" ก่อน deploy หรือก่อนส่งมอบให้ลูกค้า (ยิงก่อน Hacker มาถึง)
+
+- **`src/exploit.js`** — ยิง payload จริงด้วย [nuclei](https://github.com/projectdiscovery/nuclei) (ProjectDiscovery) เป็น engine เพื่อ **ยืนยันว่าเจาะได้จริง** (ไม่ใช่แค่สแกนเฉย ๆ) · ใช้ฐานลายเซ็นเดียวกับที่ฟีดดึงมาอัปเดตตัวตรวจจับ
+- **การ์ด "ยิงทดสอบช่องโหว่" บนแดชบอร์ด** — มีคำเตือนชัดเจน, ช่องเป้าหมาย (เลือกจาก allowlist), ติ๊กยืนยันสิทธิ์ · ถ้ายังไม่พบ nuclei จะแสดงวิธีติดตั้ง (`winget` / `go install` / ดาวน์โหลด) ให้เอง
+- **ด่านกันพลาด 4 ชั้น** — ต้องเปิด `exploit.enabled` · เป้าหมายต้องอยู่ใน `allowedTargets` · ต้องยืนยันสิทธิ์ทุกครั้ง · บันทึก log ทุกการยิงที่ `data/exploit-runs.log`
+- **ผลเข้าประวัติการตรวจ + พิมพ์รายงาน PDF ได้** พร้อมวิธีแก้ (ภาษาไทย) และป้าย CISA KEV / ใช้ใน ransomware — เอาไปส่งลูกค้าได้
+- เป้าหมายคือ "ยืนยันเพื่อเอาไปแก้" ไม่ฝัง backdoor ค้างไว้
+
 ### การตั้งค่าใหม่ (`config.json`)
 
 - `vulnFeed` — `enabled`, `refreshHours`, `days`, `watch` (ซอฟต์แวร์ที่เฝ้า), `alert`, `rss`, `nvdApiKey` ([ขอฟรี](https://nvd.nist.gov/developers/request-an-api-key)), `githubToken`
 - `sigFeed` — `enabled`, `refreshHours`, `maxPerRun`
+- `exploit` — `enabled` (ปิดเป็นค่าเริ่มต้น), `nucleiPath`, `allowedTargets`, `severity`, `tags`, `onlyFeedCves`, `rateLimit`, `timeoutMin`
 
 ดูค่าตัวอย่างทั้งหมดได้ใน `config.example.json`
 

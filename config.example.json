@@ -76,5 +76,15 @@
     "enabled": true,
     "refreshHours": 6,
     "maxPerRun": 12
+  },
+  "exploit": {
+    "enabled": false,
+    "nucleiPath": "",
+    "allowedTargets": ["staging.myapp.local", "http://10.0.0.5:8080"],
+    "severity": "critical,high",
+    "tags": "",
+    "onlyFeedCves": false,
+    "rateLimit": 150,
+    "timeoutMin": 20
   }
 }

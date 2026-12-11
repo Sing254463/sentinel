@@ -19,6 +19,7 @@ import { checkSite, parseZapReport, saveScan, listScans, getScan, deleteScan, KB
 import { startSession, stopSession, sessionStatus } from './session.js';
 import { renderScanReport } from './report.js';
 import { listVulns, markVulnsRead, refreshVulnFeed, vulnStatus } from './vulnfeed.js';
+import { exploitStatus, runExploitScan, stopExploitScan, detectNuclei } from './exploit.js';
 
 const PUBLIC = path.join(ROOT, 'public');
 const STATIC = { '/': 'index.html', '/app.js': 'app.js', '/style.css': 'style.css' };
@@ -89,6 +90,7 @@ bus.on('agent', (a) => broadcast('agent', a));
 bus.on('session', (st) => broadcast('session', st));
 bus.on('vulnfeed', (v) => broadcast('vulnfeed', v));
 bus.on('sigfeed', (s) => broadcast('sigfeed', s));
+bus.on('exploit', (e) => broadcast('exploit', e));
 setInterval(() => {
   for (const res of clients) res.write(': ping\n\n');
 }, 25_000).unref();
@@ -319,6 +321,20 @@ async function route(req, res) {
     updateConfig(['vulnFeed', 'watch'], clean);
     return json(res, 200, { ok: true, watch: clean });
   }
+  if (p === '/api/exploit' && req.method === 'GET') {
+    await detectNuclei();
+    return json(res, 200, exploitStatus());
+  }
+  if (p === '/api/exploit/run' && req.method === 'POST') {
+    const { target, confirm, cves } = await readJson(req);
+    try {
+      const scan = await runExploitScan(target, { confirm: confirm === true, by: 'dashboard', cves: Array.isArray(cves) ? cves : [] });
+      return json(res, 200, scan);
+    } catch (e) {
+      return json(res, 400, { error: e.message });
+    }
+  }
+  if (p === '/api/exploit/stop' && req.method === 'POST') return json(res, 200, { stopped: stopExploitScan() });
   if (p === '/api/test-alert' && req.method === 'POST') return json(res, 200, await testAlert());
 
   return json(res, 404, { error: 'not found' });

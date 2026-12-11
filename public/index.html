@@ -159,6 +159,19 @@
       <div id="scan-history"><div class="hint">ยังไม่เคยตรวจ</div></div>
     </section>
 
+    <section class="card" id="exploit-card">
+      <header>
+        <h2>⚡ ยิงทดสอบช่องโหว่ (Active)</h2>
+        <span class="hint">สำหรับ IT/Dev — ยิง payload จริงเพื่อยืนยันว่าเจาะได้จริง ก่อน deploy/อัปเดตให้ลูกค้า</span>
+      </header>
+      <div class="danger-note">
+        <b>⚠️ ใช้กับ staging / UAT ที่คุณได้รับอนุญาตให้ทดสอบเท่านั้น</b>
+        การยิงแบบนี้รันโค้ด/อัปโหลดไฟล์จริงบนเป้าหมาย ห้ามยิงระบบ production ของลูกค้าหรือระบบที่ไม่ได้รับอนุญาต (ผิดกฎหมาย) ·
+        ยิงได้เฉพาะ host ที่อยู่ใน <span class="mono">exploit.allowedTargets</span>
+      </div>
+      <div id="exploit-body"><div class="hint">กำลังโหลด…</div></div>
+    </section>
+
     <section class="card" id="agents-card">
       <header>
         <h2>เชื่อมต่อ Server (Agent)</h2>
