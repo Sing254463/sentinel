@@ -190,6 +190,7 @@ Sentinel ดาวน์โหลด [CISA Known Exploited Vulnerabilities](http
   ```
 
   ปรับได้: `nucleiPath` (ชี้ที่ตั้ง nuclei เองถ้าไม่ได้อยู่ใน PATH), `tags` (จำกัดชนิด เช่น `"iis,aspnet"`), `onlyFeedCves` (ยิงเฉพาะ CVE ที่อยู่ในฟีด = ถูกโจมตีจริง + ตรงกับซอฟต์แวร์ที่เฝ้า), `rateLimit` (ลดลงถ้า staging บอบบาง), `timeoutMin` (หยุดถ้ายิงเกินเวลา)
+- 📋 **ขั้นตอนเปิดใช้งานจริง (checklist):** ดู [`docs/exploit-go-live.md`](docs/exploit-go-live.md) — ติดตั้ง nuclei → เปิดใน `config.json` → ยิงทดสอบรอบแรก
 
 ## เฝ้า server โดยไม่ต้องติดตั้ง Sentinel บน server (Agent) — แนะนำ
 
