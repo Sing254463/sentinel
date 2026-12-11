@@ -2,12 +2,15 @@
 
 ระบบฝั่ง **ป้องกัน** ที่วางไว้หน้าเว็บแอปของคุณ เพื่อ:
 
-1. **ตรวจจับการเจาะ** — SQL Injection, XSS, Path Traversal, Command Injection, Log4Shell, SSRF, SSTI, Prompt Injection (สำหรับแอป AI), บอทสแกน, Brute force, ยิงคำขอถี่, ไล่หา URL
+1. **ตรวจจับการเจาะ** — SQL Injection, XSS, Path Traversal, Command Injection, **PowerShell / fileless / LOLBins**, Log4Shell, SSRF, SSTI, Deserialization, Prompt Injection (สำหรับแอป AI), บอทสแกน, Brute force, ยิงคำขอถี่, ไล่หา URL — รวมถึงช่องโหว่ IIS/ASP.NET ล่าสุดอย่าง **NemesIIS** และ **iis2bleed**
 2. **วางกับดัก** — URL ล่อ (`/.env`, `/wp-admin`, `/phpmyadmin` …) และ **คีย์ล่อ (canary token)** ถ้าผู้บุกรุกขโมยคีย์ปลอมไปลองใช้ ระบบจะจับได้ทันที
 3. **ป้องกัน** — บล็อกคำขออันตราย และบล็อก IP อัตโนมัติเมื่อคะแนนความเสี่ยงถึงเกณฑ์
 4. **เก็บประวัติ** — บันทึกทุกเหตุการณ์ลง SQLite พร้อมหลักฐาน (ปิดบังรหัสผ่าน/โทเคนให้อัตโนมัติ)
 5. **แจ้งเตือน** — Discord, Telegram, LINE Messaging API หรือ webhook ของคุณเอง
 6. **แดชบอร์ดเว็บแบบสด** — กราฟไทม์ไลน์, ประเภทการโจมตี, IP อันตราย, ประวัติพร้อมตัวกรอง, **วิธีป้องกันของการโจมตีแต่ละแบบ (ภาษาไทย)**, จัดการบล็อก, ส่งออก CSV
+7. **ตามข่าวช่องโหว่ + อัปเดตตัวตรวจจับเอง** — ดึง CVE ใหม่จาก NVD / CISA KEV / GitHub Advisories / ข่าวความปลอดภัย แล้ว **ดึงลายเซ็นของ CVE ที่ถูกโจมตีจริงมาเพิ่มเข้าตัวตรวจจับอัตโนมัติ** โดยไม่ต้องอัปเดตโปรแกรม
+
+> 📄 ดูสิ่งที่เปลี่ยนในแต่ละรุ่นได้ที่ [CHANGELOG.md](CHANGELOG.md)
 
 ไม่มี dependency ภายนอก ต้องการแค่ **Node.js 22.13 ขึ้นไป** (ใช้ `node:sqlite` ที่มีในตัว)
 
