@@ -18,6 +18,7 @@ import { listAgents, removeAgent } from './agents.js';
 import { checkSite, parseZapReport, saveScan, listScans, getScan, deleteScan, KB } from './scans.js';
 import { startSession, stopSession, sessionStatus } from './session.js';
 import { renderScanReport } from './report.js';
+import { listVulns, markVulnsRead, refreshVulnFeed, vulnStatus } from './vulnfeed.js';
 
 const PUBLIC = path.join(ROOT, 'public');
 const STATIC = { '/': 'index.html', '/app.js': 'app.js', '/style.css': 'style.css' };
@@ -86,6 +87,8 @@ bus.on('unblock', (b) => broadcast('unblock', b));
 bus.on('config', (c) => broadcast('config', c));
 bus.on('agent', (a) => broadcast('agent', a));
 bus.on('session', (st) => broadcast('session', st));
+bus.on('vulnfeed', (v) => broadcast('vulnfeed', v));
+bus.on('sigfeed', (s) => broadcast('sigfeed', s));
 setInterval(() => {
   for (const res of clients) res.write(': ping\n\n');
 }, 25_000).unref();
@@ -299,6 +302,23 @@ async function route(req, res) {
   if (p === '/api/defense') return json(res, 200, DEFENSE);
   if (p === '/api/kev' && req.method === 'GET') return json(res, 200, kevStatus());
   if (p === '/api/kev/refresh' && req.method === 'POST') return json(res, 200, await refreshKev({ force: true }));
+  if (p === '/api/vulns' && req.method === 'GET') {
+    const sp = url.searchParams;
+    const view = ['mine', 'exploited', 'notable', 'all'].includes(sp.get('view')) ? sp.get('view') : 'mine';
+    return json(res, 200, listVulns({ view, q: sp.get('q') || '', limit: Math.min(Number(sp.get('limit')) || 200, 1000), offset: Math.max(0, Number(sp.get('offset')) || 0), sort: sp.get('sort') === 'latest' ? 'latest' : 'risk' }));
+  }
+  if (p === '/api/vulns/refresh' && req.method === 'POST') {
+    refreshVulnFeed({ force: true }); // NVD ใช้เวลาหลายวินาที — ผลส่งมาทาง SSE (vulnfeed)
+    return json(res, 200, vulnStatus());
+  }
+  if (p === '/api/vulns/read' && req.method === 'POST') return json(res, 200, markVulnsRead());
+  if (p === '/api/vulns/watch' && req.method === 'POST') {
+    const { words } = await readJson(req);
+    if (!Array.isArray(words)) return json(res, 400, { error: 'words ต้องเป็นรายการ' });
+    const clean = [...new Set(words.map((w) => String(w).trim().slice(0, 60)).filter(Boolean))].slice(0, 50);
+    updateConfig(['vulnFeed', 'watch'], clean);
+    return json(res, 200, { ok: true, watch: clean });
+  }
   if (p === '/api/test-alert' && req.method === 'POST') return json(res, 200, await testAlert());
 
   return json(res, 404, { error: 'not found' });

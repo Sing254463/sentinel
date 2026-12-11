@@ -50,6 +50,18 @@ export const DEFENSE = {
     ],
     refs: ['https://owasp.org/www-community/attacks/Command_Injection'],
   },
+  powershell: {
+    label: 'คำสั่ง PowerShell / Fileless',
+    what: 'คำขอมีคำสั่ง PowerShell หรือคำสั่งฝังตัว (เช่น powershell -enc …, IEX(New-Object Net.WebClient).DownloadString, FromBase64String) — มักเป็นขั้นตอนหลังเจาะ RCE สำเร็จ (เช่น NemesIIS) เพื่อโหลดมัลแวร์/ปิดแอนตี้ไวรัส/ยึดเครื่อง',
+    impact: 'ถ้าคำสั่งทำงานได้ = ผู้โจมตีรันโค้ดบนเครื่องแล้ว (วาง backdoor, ขโมยข้อมูล, ฝัง ransomware)',
+    defend: [
+      'ถือว่าเครื่องอาจถูกยึดแล้ว — ตรวจหา process ลูกของ w3wp.exe (powershell.exe/cmd.exe), ไฟล์ .aspx แปลก ๆ, งานตั้งเวลา/บริการใหม่',
+      'อัปเดตแพตช์ของช่องโหว่ต้นทาง (เช่น NemesIIS/iis2bleed) และสร้าง ASP.NET machine key ใหม่',
+      'เปิด PowerShell Script Block Logging + Constrained Language Mode และจำกัดสิทธิ์ของ application pool',
+      'บล็อกการเชื่อมต่อขาออก (egress) จากเซิร์ฟเวอร์เว็บที่ไม่จำเป็น เพื่อตัด download cradle',
+    ],
+    refs: ['https://attack.mitre.org/techniques/T1059/001/'],
+  },
   rce: {
     label: 'Remote Code Execution',
     what: 'พยายามส่งโค้ด (เช่น PHP) หรือเรียกฟังก์ชันอันตรายให้เซิร์ฟเวอร์รัน',

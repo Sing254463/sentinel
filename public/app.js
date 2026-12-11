@@ -436,6 +436,135 @@ async function loadKevStatus() {
   if (k.updating) setTimeout(loadKevStatus, 3000);
 }
 
+/* ---------- ข่าวช่องโหว่ใหม่ ---------- */
+const VSEV_TH = { critical: 'วิกฤต', high: 'สูง', medium: 'กลาง', low: 'ต่ำ', unknown: 'ยังไม่ประเมิน' };
+const VSRC_TH = { nvd: 'NVD', kev: 'CISA KEV', github: 'GitHub', rss: 'ข่าว' };
+const thDay = (ms) => (ms ? new Date(ms).toLocaleDateString('th-TH', { dateStyle: 'medium' }) : '-');
+const vuln = { view: 'mine', q: '', limit: 50, page: 0, pageSize: 25, data: null, updating: false };
+const vulnPaged = () => vuln.view === 'notable'; // แท็บ "สำคัญ" = ลิสต์เดิม + แบ่งหน้า เรียงล่าสุดก่อน
+
+const extLink = (url, text) => /^https?:\/\//i.test(url) ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(text)}</a>` : esc(text);
+
+function vulnRow(v) {
+  const id = v.cve || v.id.replace(/^NEWS:.*/, 'ข่าว');
+  const tags = [
+    v.kev ? kevBadge(true) : v.exploited ? '<span class="kev-badge sm">ถูกโจมตีจริง</span>' : '',
+    v.kev?.ransomware ? '<span class="kev-badge sm ransom">ใช้ใน ransomware</span>' : '',
+    v.unread ? '<span class="vtag new">ใหม่</span>' : '',
+    v.detectable ? '<span class="vtag detect" title="Sentinel มีลายเซ็นตรวจจับการโจมตี CVE นี้แล้ว — ถ้ามีใครยิงจะถูกจับและบล็อก">🛡️ ตรวจจับได้แล้ว</span>' : '',
+    ...v.matches.map((m) => `<span class="vtag match" title="ตรงกับคำที่เฝ้าไว้">${esc(m)}</span>`),
+    v.news.length && v.cve ? `<span class="vtag news" title="มีข่าวพูดถึง">ข่าว ${v.news.length}</span>` : '',
+    v.patched ? '<span class="vtag patch" title="มีการประกาศอัปเดต/แพตช์แก้แล้ว">มีแพตช์แล้ว</span>' : '',
+  ].join(' ');
+  const news = v.news.length
+    ? `<div><b>ข่าวที่พูดถึง</b><ul>${v.news.map((n) => `<li>${extLink(n.link, n.title)} <span class="hint">· ${esc(n.feed)} · ${esc(thDay(n.date))}</span></li>`).join('')}</ul></div>`
+    : '';
+  const kev = v.kev
+    ? `<div class="kev-box hit"><b>🚨 CISA ยืนยันว่าถูกโจมตีจริงตั้งแต่ ${esc(thDate(v.kev.dateAdded))}</b>${v.kev.action ? `<div class="hint">สิ่งที่ CISA ให้ทำ: ${esc(v.kev.action)}</div>` : ''}</div>`
+    : '';
+  return `<details class="vuln${v.exploited ? ' exploited' : ''}${v.unread ? ' unread' : ''}">
+    <summary>
+      <span class="sev ${esc(v.severity)}">${esc(VSEV_TH[v.severity] || v.severity)}${v.cvss != null ? ` <span class="v-cvss">${esc(v.cvss)}</span>` : ''}</span>
+      <span class="v-main"><span class="v-head"><span class="v-id mono">${esc(id)}</span>${tags}</span><span class="v-title">${esc(v.title)}</span></span>
+      <span class="v-time" title="${esc(fullTime(v.ts))}">${esc(thDay(v.ts))}</span>
+    </summary>
+    <div class="body">
+      ${v.detectable ? `<div class="detect-box"><b>🛡️ Sentinel ดักการโจมตีนี้ได้แล้ว</b><div class="hint">มีลายเซ็นตรวจจับ ${esc(v.cve)} อยู่ในตัวตรวจจับ — ถ้ามีคนยิงมาที่เว็บหลังตัวดักจับ (หรือเจอใน log) จะถูกจับและขึ้นป้าย CISA KEV อัตโนมัติ</div></div>` : ''}
+      ${kev}
+      ${v.desc && v.desc !== v.title ? `<p>${esc(v.desc)}</p>` : ''}
+      ${v.products.length ? `<div><b>ซอฟต์แวร์ที่ได้รับผลกระทบ</b> <span class="hint">${esc(v.products.join(' · '))}</span></div>` : ''}
+      ${news}
+      <div class="v-links">${v.links.map((l) => extLink(l.url, l.label)).join('')}</div>
+      <div class="hint">แหล่งข้อมูล: ${v.sources.map((x) => esc(VSRC_TH[x] || x)).join(', ')}${v.published ? ` · ประกาศ ${esc(fullTime(v.published))}` : ''}</div>
+    </div>
+  </details>`;
+}
+
+function renderVulnWatch(d) {
+  const el = $('#vuln-watch');
+  el.innerHTML = `<span class="lbl">ซอฟต์แวร์ที่เฝ้า:</span>
+    ${d.watch.map((w, i) => `<span class="wtag">${esc(w)}<button type="button" data-unwatch="${i}" title="เลิกเฝ้า" aria-label="เลิกเฝ้า ${esc(w)}">×</button></span>`).join('')}
+    ${d.autoWatch.map((w) => `<span class="wtag auto" title="พบจากเว็บที่เคยตรวจ / server ที่เชื่อมต่อ">${esc(w)}</span>`).join('')}
+    <form id="vuln-watch-add"><input name="w" placeholder="+ เพิ่ม เช่น Exchange" aria-label="เพิ่มซอฟต์แวร์ที่เฝ้า" maxlength="60"></form>`;
+}
+
+function renderVulnStatus(st) {
+  vuln.updating = st.updating;
+  $('#vuln-refresh').disabled = st.updating;
+  $('#vuln-refresh').textContent = st.updating ? 'กำลังอัปเดต…' : 'อัปเดตตอนนี้';
+  const errs = Object.entries(st.errors || {}).map(([k, e]) => `${VSRC_TH[k] || k}: ${e}`);
+  const sig = st.sig?.count ? ` · <span title="ลายเซ็นตรวจจับที่ดึงมาอัปเดตตัวตรวจจับอัตโนมัติจาก nuclei-templates">🛡️ ดักการโจมตี CVE ใหม่ได้ ${fmtN(st.sig.count)} รายการ</span>` : '';
+  $('#vuln-status').innerHTML = !st.enabled
+    ? 'ปิดฟีดข่าวช่องโหว่ไว้ (config: vulnFeed.enabled)'
+    : `${st.lastRun ? `อัปเดตล่าสุด ${esc(ago(st.lastRun))}` : 'ยังไม่เคยอัปเดต'} · ย้อนหลัง ${st.days} วัน · ข่าวจาก ${esc(st.rss.join(', ') || '-')}${sig}${
+        errs.length ? ` <span class="bad">· โหลดไม่สำเร็จ: ${esc(errs.join(' · '))}</span>` : ''
+      }`;
+}
+
+async function loadVulns() {
+  const paged = vulnPaged();
+  const q = new URLSearchParams({ view: vuln.view, q: vuln.q });
+  if (paged) {
+    q.set('sort', 'latest'); // ทั้งหมด = ข่าวการโจมตีล่าสุดก่อน
+    q.set('limit', vuln.pageSize);
+    q.set('offset', vuln.page * vuln.pageSize);
+  } else {
+    q.set('limit', vuln.limit);
+  }
+  let d;
+  try {
+    d = await api(`/api/vulns?${q}`);
+  } catch {
+    return;
+  }
+  vuln.data = d;
+  renderVulnWatch(d);
+  renderVulnStatus(d.status);
+  const c = d.counts;
+  $('#vuln-view').querySelectorAll('button').forEach((b) => {
+    const n = { mine: c.mine, exploited: c.exploited, notable: c.notable }[b.dataset.view];
+    b.textContent = `${{ mine: 'เกี่ยวกับระบบของฉัน', exploited: 'ถูกโจมตีจริง', notable: 'สำคัญ / ที่ต้องรู้' }[b.dataset.view]} (${fmtN(n)})`;
+  });
+  $('#vuln-new').hidden = !c.unreadMine;
+  $('#vuln-new').textContent = `ใหม่ ${fmtN(c.unreadMine)}`;
+  $('#vuln-read').hidden = !c.unreadMine;
+  const list = $('#vuln-list');
+  list.innerHTML = d.items.length
+    ? d.items.map(vulnRow).join('')
+    : `<div class="empty">${
+        !d.status.lastRun ? (d.status.updating ? 'กำลังโหลดข้อมูลครั้งแรก… (NVD ใช้เวลาประมาณ 1 นาที)' : 'ยังไม่มีข้อมูล — กด "อัปเดตตอนนี้"')
+        : vuln.q ? 'ไม่พบรายการที่ค้นหา'
+        : vuln.view === 'mine' ? `ไม่มีช่องโหว่ใหม่ที่ตรงกับซอฟต์แวร์ที่เฝ้าในช่วง ${d.status.days} วันที่ผ่านมา`
+        : vuln.view === 'notable' ? 'ยังไม่มีช่องโหว่สำคัญในช่วงนี้'
+        : 'ไม่มีรายการ'
+      }</div>`;
+  // แท็บทั่วไป: ปุ่ม "แสดงเพิ่ม" · แท็บ "ทั้งหมด": แถบเปลี่ยนหน้า
+  $('#vuln-more').hidden = paged || d.total <= d.items.length;
+  $('#vuln-more').textContent = `แสดงเพิ่ม (เหลืออีก ${fmtN(d.total - d.items.length)})`;
+  const pages = Math.max(1, Math.ceil(d.total / vuln.pageSize));
+  if (vuln.page >= pages) {
+    vuln.page = pages - 1;
+    return loadVulns();
+  }
+  $('#vuln-pager').hidden = !paged || d.total === 0;
+  const pageno = $('#vuln-pageno');
+  pageno.max = pages;
+  if (document.activeElement !== pageno) pageno.value = vuln.page + 1;
+  $('#vuln-pagemax').textContent = fmtN(pages);
+  $('#vuln-pagetotal').textContent = fmtN(d.total);
+  $('#vuln-prev').disabled = vuln.page <= 0;
+  $('#vuln-next').disabled = vuln.page >= pages - 1;
+}
+
+async function saveWatch(words) {
+  try {
+    await api('/api/vulns/watch', { method: 'POST', body: { words } });
+  } catch (err) {
+    toast({ title: 'บันทึกไม่สำเร็จ', body: err.message, color: 'var(--sev-critical)' });
+  }
+  loadVulns();
+}
+
 async function loadScans() {
   const r = await api('/api/scans');
   scanState.kb = r.kb;
@@ -616,6 +745,77 @@ $('#kev-status').addEventListener('click', async (e) => {
   if (k.error) toast({ title: 'อัปเดตรายการ CISA KEV ไม่สำเร็จ', body: k.error, color: 'var(--sev-critical)' });
   else toast({ title: `อัปเดตรายการ CISA KEV แล้ว (${fmtN(k.count)} รายการ)`, color: 'var(--good)' });
   loadKevStatus();
+});
+
+$('#vuln-view').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-view]');
+  if (!b) return;
+  vuln.view = b.dataset.view;
+  vuln.limit = 50;
+  vuln.page = 0;
+  $('#vuln-view').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+  loadVulns();
+});
+let vulnQTimer;
+$('#vuln-q').addEventListener('input', (e) => {
+  clearTimeout(vulnQTimer);
+  vulnQTimer = setTimeout(() => {
+    vuln.q = e.target.value;
+    vuln.limit = 50;
+    vuln.page = 0;
+    loadVulns();
+  }, 250);
+});
+$('#vuln-more').addEventListener('click', () => {
+  vuln.limit += 100;
+  loadVulns();
+});
+$('#vuln-prev').addEventListener('click', () => {
+  if (vuln.page > 0) {
+    vuln.page--;
+    loadVulns();
+  }
+});
+$('#vuln-next').addEventListener('click', () => {
+  vuln.page++;
+  loadVulns();
+});
+// พิมพ์เลขหน้าแล้วกระโดดไป (จำกัดอยู่ในช่วง 1..จำนวนหน้า)
+function gotoVulnPage() {
+  const el = $('#vuln-pageno');
+  const pages = Math.max(1, Number(el.max) || 1);
+  const n = Math.min(pages, Math.max(1, Math.round(Number(el.value) || 1)));
+  el.value = n;
+  if (n - 1 !== vuln.page) {
+    vuln.page = n - 1;
+    loadVulns();
+  }
+}
+$('#vuln-pageno').addEventListener('change', gotoVulnPage);
+$('#vuln-pageno').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    gotoVulnPage();
+  }
+});
+$('#vuln-refresh').addEventListener('click', async () => {
+  const st = await api('/api/vulns/refresh', { method: 'POST' }).catch((err) => ({ error: err.message }));
+  if (st.error) toast({ title: 'อัปเดตข่าวช่องโหว่ไม่สำเร็จ', body: st.error, color: 'var(--sev-critical)' });
+  else renderVulnStatus(st);
+});
+$('#vuln-read').addEventListener('click', async () => {
+  await api('/api/vulns/read', { method: 'POST' }).catch(() => {});
+  loadVulns();
+});
+$('#vuln-watch').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-unwatch]');
+  if (!b || !vuln.data) return;
+  saveWatch(vuln.data.watch.filter((_, i) => i !== Number(b.dataset.unwatch)));
+});
+$('#vuln-watch').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const w = e.target.elements.w.value.trim();
+  if (w && vuln.data) saveWatch([...vuln.data.watch, w]);
 });
 
 $('#scan-history').addEventListener('click', async (e) => {
@@ -1109,6 +1309,27 @@ function connect() {
       renderSession();
     }
   });
+  es.addEventListener('vulnfeed', (m) => {
+    const { status, alerts } = JSON.parse(m.data);
+    renderVulnStatus(status);
+    if (status.updating) return;
+    loadVulns();
+    if (!alerts.length) return;
+    const top = alerts[0];
+    toast({
+      title: `ช่องโหว่ใหม่ที่เกี่ยวกับระบบของคุณ ${alerts.length} รายการ`,
+      body: `${top.cve || ''} ${top.exploited ? '🚨 ถูกโจมตีจริง · ' : ''}${top.title}`.trim(),
+      color: top.exploited || top.severity === 'critical' ? 'var(--sev-critical)' : 'var(--sev-high)',
+      onClick: () => $('#vuln-card').scrollIntoView({ behavior: 'smooth' }),
+    });
+    beep(top.exploited);
+  });
+  es.addEventListener('sigfeed', (m) => {
+    const st = JSON.parse(m.data);
+    loadVulns(); // อัปเดตป้าย "ตรวจจับได้แล้ว"
+    const newest = (st.cves || []).slice().sort((a, b) => b.addedAt - a.addedAt)[0];
+    if (newest) toast({ title: '🛡️ เพิ่มการตรวจจับช่องโหว่ใหม่', body: `ตอนนี้ดักการโจมตี ${newest.cve} ได้แล้ว`, color: 'var(--good)', onClick: () => $('#vuln-card').scrollIntoView({ behavior: 'smooth' }) });
+  });
   es.addEventListener('agent', (m) => {
     const { kind, agent } = JSON.parse(m.data);
     loadCollector().catch(() => {});
@@ -1309,11 +1530,13 @@ async function boot() {
   await loadCollector().catch(() => {});
   loadScans().catch(() => {});
   loadKevStatus();
+  loadVulns();
   loadSession().catch(() => {});
   connect();
   setInterval(() => collector?.agents.length && renderCollector(), 30_000); // อัปเดต "ติดต่อล่าสุด"
   setInterval(() => api('/api/info').then((i) => ((state.info = i), renderInfo())).catch(() => {}), 30_000);
   setInterval(() => renderFeed(), 60_000);
+  setInterval(() => vuln.data && renderVulnStatus(vuln.data.status), 60_000); // "อัปเดตล่าสุด … ที่แล้ว"
 }
 
 boot().catch((err) => {

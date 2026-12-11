@@ -8,6 +8,7 @@ import { startDashboard } from './dashboard.js';
 import { startLogWatch } from './logwatch.js';
 import { startDemoTarget } from './demo-target.js';
 import { startKevUpdates } from './kev.js';
+import { startVulnFeed } from './vulnfeed.js';
 
 function listening(server, name, port) {
   return new Promise((resolve, reject) => {
@@ -57,6 +58,7 @@ export async function startSentinel() {
 
   startLogWatch();
   startKevUpdates(); // ทำงานเบื้องหลัง ไม่รอ — ออฟไลน์ก็เปิดระบบได้ปกติ
+  startVulnFeed(); // ข่าวช่องโหว่ใหม่ (NVD / KEV / GitHub / RSS) + ดึงลายเซ็นตรวจจับมาอัปเดตตัวตรวจจับ — เบื้องหลังเช่นกัน
   await startCollector(); // เปิดเฉพาะเมื่อ collector.enabled = true (พอร์ตชนจะไม่ทำให้ระบบหลักล้ม)
   // retentionDays = 0 -> เก็บประวัติไว้ตลอด ไม่ลบ
   const prune = () => config.storage.retentionDays > 0 && pruneOld(config.storage.retentionDays);

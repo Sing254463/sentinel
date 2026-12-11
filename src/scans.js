@@ -594,6 +594,32 @@ export function getScan(id) {
   return { ...r, counts: JSON.parse(r.counts), findings: JSON.parse(r.findings), meta: JSON.parse(r.meta || '{}') };
 }
 
+// ซอฟต์แวร์ที่เห็นจาก header ของเว็บที่เคยตรวจ -> ใช้เป็นคำที่เฝ้าในฟีดข่าวช่องโหว่โดยอัตโนมัติ
+const TECH = [
+  [/microsoft-iis/i, ['IIS', 'HTTP.sys']],
+  [/asp\.net/i, ['ASP.NET', '.NET Framework']],
+  [/kestrel/i, ['ASP.NET Core']],
+  [/nginx/i, ['nginx']],
+  [/apache/i, ['Apache HTTP Server']],
+  [/next\.js/i, ['Next.js']],
+  [/express/i, ['Express']],
+  [/php/i, ['PHP']],
+];
+export function scanTech() {
+  const found = new Set();
+  for (const { meta } of db.prepare("SELECT meta FROM scans WHERE kind = 'check' ORDER BY ts DESC LIMIT 200").all()) {
+    let h;
+    try {
+      h = JSON.parse(meta || '{}').headers || {};
+    } catch {
+      continue;
+    }
+    const text = [h.server, h['x-powered-by'], h['x-aspnet-version'] ? 'ASP.NET' : ''].filter(Boolean).join(' ');
+    for (const [re, words] of TECH) if (re.test(text)) words.forEach((w) => found.add(w));
+  }
+  return [...found];
+}
+
 export function deleteScan(id) {
   return db.prepare('DELETE FROM scans WHERE id = ?').run(id).changes > 0;
 }

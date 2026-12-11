@@ -51,6 +51,25 @@ const DEFAULTS = {
   collector: { enabled: false, host: '0.0.0.0', port: 9100 },
   // ดึงรายการ CISA KEV (CVE ที่ถูกโจมตีจริง) จาก cisa.gov — ปิดได้ถ้าเครื่องไม่มีอินเทอร์เน็ต
   kev: { enabled: true, refreshHours: 24 },
+  // ข่าวช่องโหว่ใหม่: NVD (CVE ระดับสูง/วิกฤต) + CISA KEV + GitHub Advisories + ข่าว RSS
+  // watch = ชื่อซอฟต์แวร์ที่ใช้อยู่ ตรงกับข้อไหนจะขึ้นว่า "เกี่ยวกับระบบของฉัน" และส่งแจ้งเตือน
+  vulnFeed: {
+    enabled: true,
+    refreshHours: 3,
+    days: 14,
+    watch: ['IIS', 'HTTP.sys', 'ASP.NET', '.NET Framework', 'Next.js'],
+    alert: true,
+    nvdApiKey: '',
+    githubToken: '',
+    rss: [
+      { name: 'CISA', url: 'https://www.cisa.gov/cybersecurity-advisories/all.xml' },
+      { name: 'BleepingComputer', url: 'https://www.bleepingcomputer.com/feed/' },
+      { name: 'The Hacker News', url: 'https://feeds.feedburner.com/TheHackersNews' },
+    ],
+  },
+  // ดึง "ลายเซ็นตรวจจับ" ของ CVE ใหม่ (ที่ถูกโจมตีจริง + ตรงกับซอฟต์แวร์ที่เฝ้า) จาก nuclei-templates
+  // มาเพิ่มเข้าตัวตรวจจับอัตโนมัติ เพื่อให้ดักการโจมตี CVE ใหม่ได้โดยไม่ต้องอัปเดตโปรแกรม
+  sigFeed: { enabled: true, refreshHours: 6, maxPerRun: 12 },
   desktop: { notify: true, notifyMinSeverity: 'high', openAtLogin: false, startHidden: false },
 };
 

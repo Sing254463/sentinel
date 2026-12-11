@@ -98,6 +98,11 @@ export function alertBlock(block) {
   dispatch(`⛔ Sentinel: บล็อก IP ${block.ip} อัตโนมัติ\nเหตุผล: ${block.reason}\nถึง: ${until}`, { kind: 'block', block });
 }
 
+// ข่าวช่องโหว่ใหม่ที่ตรงกับซอฟต์แวร์ที่เฝ้าไว้ (จาก vulnfeed.js) — ส่งรวมเป็นข้อความเดียวต่อรอบอัปเดต
+export function alertVulns(text, items) {
+  dispatch(text, { kind: 'vulns', items });
+}
+
 export async function testAlert() {
   const text = '✅ Sentinel: ทดสอบการแจ้งเตือน — ถ้าเห็นข้อความนี้แสดงว่าตั้งค่าถูกต้อง';
   const results = {};

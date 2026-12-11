@@ -62,6 +62,36 @@
       </article>
     </section>
 
+    <section class="card" id="vuln-card">
+      <header>
+        <h2>ข่าวช่องโหว่ใหม่</h2>
+        <span class="vuln-new" id="vuln-new" hidden></span>
+        <span class="hint">CVE ใหม่จาก NVD · CISA KEV · GitHub Advisories · ข่าวความปลอดภัย</span>
+        <div class="spacer"></div>
+        <button class="btn small" id="vuln-read" hidden>อ่านทั้งหมดแล้ว</button>
+        <button class="btn small" id="vuln-refresh">อัปเดตตอนนี้</button>
+      </header>
+      <div class="vuln-watch" id="vuln-watch"></div>
+      <div class="filters">
+        <div class="seg" id="vuln-view" role="tablist" aria-label="มุมมอง">
+          <button data-view="mine" class="on">เกี่ยวกับระบบของฉัน</button>
+          <button data-view="exploited">ถูกโจมตีจริง</button>
+          <button data-view="notable">สำคัญ / ที่ต้องรู้</button>
+        </div>
+        <input id="vuln-q" type="search" placeholder="ค้นหา CVE, ชื่อซอฟต์แวร์, ชื่อช่องโหว่ เช่น NemesIIS…" aria-label="ค้นหาช่องโหว่">
+      </div>
+      <div class="vulns" id="vuln-list"><div class="empty">กำลังโหลด…</div></div>
+      <div class="more"><button class="btn ghost" id="vuln-more" hidden>แสดงเพิ่ม</button></div>
+      <nav class="pager" id="vuln-pager" hidden>
+        <button class="btn ghost" id="vuln-prev">← ก่อนหน้า</button>
+        <span class="pager-info">หน้า
+          <input id="vuln-pageno" class="pageno" type="number" min="1" inputmode="numeric" aria-label="ไปที่หน้า">
+          / <b id="vuln-pagemax"></b> · <span id="vuln-pagetotal"></span> รายการ</span>
+        <button class="btn ghost" id="vuln-next">ถัดไป →</button>
+      </nav>
+      <div class="hint vuln-status" id="vuln-status"></div>
+    </section>
+
     <section class="card">
       <header>
         <h2>ประวัติการโจมตี</h2>

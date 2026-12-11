@@ -96,6 +96,15 @@ export function kevStatus() {
 
 export const kevEntry = (cve) => catalog.vulns[String(cve).toUpperCase()] || null;
 
+/** CVE ที่ CISA เพิ่มเข้ารายการภายใน days วันที่ผ่านมา (ใช้ในฟีดข่าวช่องโหว่) */
+export function kevRecent(days) {
+  if (!enabled()) return [];
+  const cutoff = new Date(Date.now() - days * 24 * HOUR).toISOString().slice(0, 10);
+  return Object.entries(catalog.vulns)
+    .filter(([, v]) => v.dateAdded >= cutoff)
+    .map(([id, v]) => ({ id, ...v }));
+}
+
 /** ['CVE-…'] -> [{ id, kev: ข้อมูลจาก CISA | null }] — ที่อยู่ใน KEV ขึ้นก่อน */
 export function cveReport(cves) {
   const ids = [...new Set((cves || []).map((c) => String(c).toUpperCase()))];

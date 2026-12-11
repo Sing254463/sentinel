@@ -381,6 +381,17 @@ app.whenReady().then(async () => {
     if (b.auto && !isLooking()) queueBlock(b);
   });
   mods.bus.on('config', () => updateTray());
+  // ข่าวช่องโหว่ใหม่ที่ตรงกับซอฟต์แวร์ที่เฝ้าไว้ (vulnfeed.js)
+  mods.bus.on('vulnfeed', ({ alerts }) => {
+    if (!alerts?.length || !mods.config.desktop.notify || Date.now() < pausedUntil) return;
+    const top = alerts[0];
+    notify({
+      title: `🛡️ ช่องโหว่ใหม่ที่เกี่ยวกับระบบของคุณ${alerts.length > 1 ? ` (${alerts.length})` : ''}`,
+      body: `${top.cve ? top.cve + ' ' : ''}${top.exploited ? '— ถูกโจมตีจริงแล้ว\n' : '\n'}${top.title}`.slice(0, 250),
+      urgency: top.exploited ? 'critical' : 'normal',
+      onClick: () => showWindow("document.getElementById('vuln-card').scrollIntoView({behavior:'smooth'})"),
+    });
+  });
   mods.bus.on('agent', ({ kind, agent }) => {
     if (!mods.config.desktop.notify || Date.now() < pausedUntil) return;
     const open = () => showWindow("document.getElementById('agents-card').scrollIntoView({behavior:'smooth'})");

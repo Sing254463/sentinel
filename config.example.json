@@ -57,5 +57,24 @@
   "kev": {
     "enabled": true,
     "refreshHours": 24
+  },
+  "vulnFeed": {
+    "enabled": true,
+    "refreshHours": 3,
+    "days": 14,
+    "watch": ["IIS", "HTTP.sys", "ASP.NET", ".NET Framework", "Next.js"],
+    "alert": true,
+    "nvdApiKey": "",
+    "githubToken": "",
+    "rss": [
+      { "name": "CISA", "url": "https://www.cisa.gov/cybersecurity-advisories/all.xml" },
+      { "name": "BleepingComputer", "url": "https://www.bleepingcomputer.com/feed/" },
+      { "name": "The Hacker News", "url": "https://feeds.feedburner.com/TheHackersNews" }
+    ]
+  },
+  "sigFeed": {
+    "enabled": true,
+    "refreshHours": 6,
+    "maxPerRun": 12
   }
 }

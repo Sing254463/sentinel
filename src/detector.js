@@ -30,6 +30,16 @@ export const RULES = [
   { id: 'rce-log4shell', type: 'log4shell', severity: 'critical', re: /\$\{\s*(?:jndi|\$\{[^}]*\}j)[^}]*:/i, targets: ['url', 'body', 'headers'], cves: ['CVE-2021-44228', 'CVE-2021-45046'] },
   { id: 'ssti', type: 'ssti', severity: 'high', re: /\{\{\s*\d+\s*[*+]\s*\d+\s*\}\}|\$\{\s*\d+\s*\*\s*\d+\s*\}|<%=?\s*\d+\s*\*\s*\d+|\{\{\s*(?:config|self|request)\b/i },
 
+  // ---- PowerShell / คำสั่งฝังตัว (fileless) — ที่ผู้โจมตีมักส่งตามหลัง RCE เช่น NemesIIS เพื่อยึดเครื่อง/ปิดแอนตี้ไวรัส ----
+  // ตรวจทุกช่องทาง (url/body/cookie/headers) เพราะคำสั่งอาจฝังมาในส่วนไหนก็ได้
+  { id: 'ps-encoded', type: 'powershell', severity: 'critical', re: /\b(?:powershell|pwsh)(?:\.exe)?\b[^\n]{0,60}?[-\/]e(?:nc|ncodedcommand)?\s+[A-Za-z0-9+/]{16,}={0,2}/i, targets: ['url', 'body', 'cookie', 'headers'] },
+  { id: 'ps-exec-flags', type: 'powershell', severity: 'high', re: /\b(?:powershell|pwsh)(?:\.exe)?\b[^\n]{0,80}?[-\/](?:nop|noprofile|noni|noninteractive|w(?:indowstyle)?\s+hidden|ep\s+bypass|exec(?:utionpolicy)?\s+bypass)\b/i, targets: ['url', 'body', 'cookie', 'headers'] },
+  { id: 'ps-download', type: 'powershell', severity: 'critical', re: /New-Object\s+Net\.WebClient|\.Download(?:String|File|Data)\s*\(|\bInvoke-WebRequest\b|\bInvoke-RestMethod\b|\biwr\s+[^\n]{0,80}?\|\s*iex/i, targets: ['url', 'body', 'cookie', 'headers'] },
+  { id: 'ps-iex', type: 'powershell', severity: 'high', re: /\b(?:iex|invoke-expression)\b\s*[("'$]/i, targets: ['url', 'body', 'cookie', 'headers'] },
+  { id: 'ps-obfus', type: 'powershell', severity: 'high', re: /FromBase64String\s*\(|\[Reflection\.Assembly\]|\bAmsiScanBuffer\b|\[System\.Convert\]|\bInvoke-(?:Mimikatz|Obfuscation|Shellcode|DllInjection)\b/i, targets: ['url', 'body', 'cookie', 'headers'] },
+  // LOLBins: โปรแกรมปกติของ Windows ที่ถูกใช้ดาวน์โหลด/รันโค้ดจากภายนอก
+  { id: 'lolbin', type: 'cmd_injection', severity: 'high', re: /\bcertutil(?:\.exe)?\b[^\n]{0,40}?-urlcache|\bbitsadmin(?:\.exe)?\b[^\n]{0,40}?\/transfer|\bmshta(?:\.exe)?\b[^\n]{0,10}?(?:https?:|vbscript:|javascript:)|\bregsvr32(?:\.exe)?\b[^\n]{0,20}?\/i:|\bwmic\b[^\n]{0,30}?process\s+call\s+create/i, targets: ['url', 'body', 'cookie', 'headers'] },
+
   // ---- Path traversal / LFI ----
   { id: 'trav-dotdot', type: 'path_traversal', severity: 'high', re: /(?:\.\.[\/\\]){1,}/, targets: ['url', 'cookie'] },
   { id: 'trav-sysfile', type: 'path_traversal', severity: 'critical', re: /\/etc\/(?:passwd|shadow|hosts)\b|\b(?:win\.ini|boot\.ini)\b|\/proc\/self\//i },
@@ -45,6 +55,14 @@ export const RULES = [
   { id: 'next-mw-bypass', type: 'nextjs_bypass', severity: 'critical', re: /^x-middleware-subrequest\s*:/im, targets: ['headers'], cves: ['CVE-2025-29927'] },
   // Prototype pollution / ช่องโหว่ deserialization ของ React Server Components (React2Shell, CVE-2025-55182)
   { id: 'proto-pollution', type: 'deserialization', severity: 'high', re: /__proto__|\bconstructor\s*(?:\.|\[\s*["']?|:)\s*["']?prototype\b|:constructor:constructor\b/i, targets: ['url', 'body'], cves: ['CVE-2025-55182'] },
+
+  // ---- IIS / ASP.NET (ช่องโหว่ธันวาคม 2026) ----
+  // NemesIIS (CVE-2026-142748): ยิง HTTP ครั้งเดียวได้ RCE บน IIS/ASP.NET — อาศัย cookieless session token /(X(...))/
+  // ปลอม ๆ ประกอบกับโค้ด VB (HttpContext/AppendHeader/End Sub) และ path traversal ไป WinSxS\default.aspx
+  // แยกจาก session token ปกติ /(S(...))/ ด้วยการต้องเจอโค้ด/traversal ตามหลัง จึงไม่เตือนผู้ใช้ทั่วไป
+  { id: 'nemesiis', type: 'exploit_probe', severity: 'critical', re: /\/\([A-Za-z]\([^)]*\)\)\/[\s\S]{0,400}?(?:HttpContext|AppendHeader|End[\s+]Sub|Shared\s+Sub|WinSxS|(?:\.\.\.\/){2,})/i, targets: ['url'], cves: ['CVE-2026-142748'] },
+  // iis2bleed (CVE-2026-145705): ขอ WinSxS/default.aspx ผ่าน path traversal เพื่อให้ HTTP.sys อ่านเลยขอบ -> เลขหลุด
+  { id: 'iis2bleed', type: 'exploit_probe', severity: 'high', re: /(?:\.\.\.?[\/\\]){3,}[\s\S]{0,200}?(?:WinSxS|aspnet_|default\.aspx)/i, targets: ['url'], cves: ['CVE-2026-145705'] },
 
   // ---- Deserialization ของ .NET / Java (เว็บ ASP.NET รุ่นเก่าโดนบ่อย) ----
   { id: 'deser-gadget', type: 'deserialization', severity: 'critical', re: /\bAAEAAAD\/{5}|\brO0AB[A-Za-z0-9+/]{4}|ObjectDataProvider|TypeConfuseDelegate|ActivitySurrogateSelector|TextFormattingRunProperties|System\.Diagnostics\.Process\b|"\$type"\s*:\s*"System\.(?:Windows|Diagnostics|Management|Configuration\.Install)/, targets: ['url', 'body', 'cookie'] },
@@ -92,10 +110,27 @@ export const RULES = [
   { id: 'pi-tokens', type: 'prompt_injection', severity: 'medium', re: /<\|im_start\|>|<\|system\|>|\[\/?INST\]|<<SYS>>/i, targets: ['url', 'body'] },
 ];
 
+// กฎที่ดึงมาอัปเดตตอนรันไทม์ (จาก sigfeed.js) — ลายเซ็นตรวจจับของ CVE ใหม่ที่เพิ่งถูกโจมตีจริง
+// แยกจาก RULES ที่เขียนไว้ในโค้ด เพื่อให้เพิ่ม/เปลี่ยนได้โดยไม่ต้องแก้โปรแกรม
+let DYNAMIC_RULES = [];
+export function setDynamicRules(rules) {
+  DYNAMIC_RULES = (rules || []).filter((r) => r && r.id && r.re instanceof RegExp);
+  rebuildRuleCves();
+}
+export const dynamicRuleCount = () => DYNAMIC_RULES.length;
+
 // กฎ -> CVE ที่การโจมตีแบบนั้นพยายามใช้ (เทียบกับรายการ CISA KEV ใน kev.js)
-const RULE_CVES = new Map(RULES.filter((r) => r.cves).map((r) => [r.id, r.cves]));
+let RULE_CVES = new Map();
+function rebuildRuleCves() {
+  RULE_CVES = new Map([...RULES, ...DYNAMIC_RULES].filter((r) => r.cves?.length).map((r) => [r.id, r.cves]));
+}
+rebuildRuleCves();
 export function cvesForRules(rules) {
   return [...new Set((rules || []).flatMap((r) => RULE_CVES.get(typeof r === 'string' ? r : r?.rule) || []))];
+}
+// CVE ทั้งหมดที่ตัวตรวจจับ "รู้จักและดักได้" ตอนนี้ (ใช้ติดป้าย "ตรวจจับได้แล้ว" ในหน้าข่าวช่องโหว่)
+export function detectableCves() {
+  return new Set([...RULE_CVES.values()].flat().map((c) => c.toUpperCase()));
 }
 
 let canaryTokens = [];
@@ -173,7 +208,7 @@ export function inspect(req) {
 
   const findings = [];
 
-  for (const rule of RULES) {
+  for (const rule of DYNAMIC_RULES.length ? [...RULES, ...DYNAMIC_RULES] : RULES) {
     for (const t of rule.targets || DEFAULT_TARGETS) {
       const text = fields[t];
       if (!text) continue;
