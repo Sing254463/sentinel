@@ -27,7 +27,14 @@ function readBody(req) {
 
 export function startDemoTarget() {
   const server = http.createServer(async (req, res) => {
-    const url = new URL(req.url, 'http://demo');
+    let url;
+    try {
+      url = new URL(req.url, 'http://demo');
+    } catch {
+      // คำขอที่ path เพี้ยน (เช่น payload แปลก ๆ จากตัวสแกน) ต้องไม่ทำให้ server ล่ม
+      res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' });
+      return res.end('bad request');
+    }
     const body = await readBody(req);
     const html = (status, s) => {
       res.writeHead(status, { 'content-type': 'text/html; charset=utf-8' });
