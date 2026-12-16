@@ -269,6 +269,121 @@ export const DEFENSE = {
     ],
     refs: [],
   },
+
+  /* ---------- จาก agent: ไฟล์บนเว็บ server (FIM) ---------- */
+  webshell_file: {
+    label: 'ไฟล์สคริปต์ใหม่บนเว็บ (สงสัย Web Shell)',
+    what: 'มีไฟล์ที่รันโค้ดได้ (.aspx, .ashx, .asmx, .php ฯลฯ) ถูกสร้างหรือแก้ในโฟลเดอร์เว็บ นอกรอบ deploy ปกติ — ระดับวิกฤตเมื่อเนื้อไฟล์มีรูปแบบของ web shell หรืออยู่ในโฟลเดอร์อัปโหลด',
+    impact: 'ถ้าเป็น web shell ผู้โจมตีสั่งงาน server ได้ทุกอย่างผ่านเบราว์เซอร์ และกลับเข้ามาได้เรื่อย ๆ แม้ปิดช่องโหว่เดิมแล้ว',
+    defend: [
+      'เปิดดูไฟล์ทันที (อย่ารันหรือเปิดผ่านเว็บ) — ถ้าไม่ใช่ไฟล์ของทีม ให้ย้ายออกไปเก็บเป็นหลักฐาน แล้วลบออกจากเว็บ',
+      'ดูประวัติใน Sentinel ว่ามีการโจมตีเว็บก่อนหน้านั้นจาก IP ใด และมีใครเรียกไฟล์นี้ผ่านเว็บแล้วหรือยัง',
+      'ปิดสิทธิ์รันสคริปต์ในโฟลเดอร์อัปโหลด (IIS: Handler Mappings → ยกเลิก Script/Execute ของโฟลเดอร์ uploads)',
+      'ตั้งสิทธิ์ให้ App Pool เขียนได้เฉพาะโฟลเดอร์ที่จำเป็น โฟลเดอร์โค้ดให้อ่านอย่างเดียว',
+      'ถ้ายืนยันว่าถูกเจาะ: เปลี่ยนรหัสผ่าน/คีย์ทั้งหมดบน server และพิจารณา deploy ใหม่จาก Git ที่สะอาด',
+    ],
+    refs: ['https://attack.mitre.org/techniques/T1505/003/', 'https://www.cisa.gov/news-events/cybersecurity-advisories/aa20-205a'],
+  },
+  web_config_change: {
+    label: 'web.config / DLL บนเว็บถูกแก้',
+    what: 'ไฟล์ตั้งค่าของเว็บ (web.config) หรือ DLL ในโฟลเดอร์ bin ถูกสร้าง/แก้นอกรอบ deploy',
+    impact: 'ผู้โจมตีใช้ web.config หรือ DLL (IIS module) ฝังตัว ดักรหัสผ่านของผู้ใช้ หรือเปิดทางลับ ซึ่งตรวจยากกว่า web shell',
+    defend: [
+      'เทียบไฟล์กับเวอร์ชันใน Git — ถ้าทีมไม่ได้แก้ ให้ถือว่าเป็นเหตุการณ์ความปลอดภัย',
+      'ตรวจ IIS Manager → Modules / Handler Mappings ว่ามีรายการแปลกปลอมไหม',
+      'แก้ web.config ผ่าน pipeline (GitLab) เท่านั้น ไม่แก้บน server ตรง ๆ',
+    ],
+    refs: ['https://attack.mitre.org/techniques/T1505/004/'],
+  },
+  web_file_change: {
+    label: 'ไฟล์บนเว็บเปลี่ยนแปลง',
+    what: 'ไฟล์ในโฟลเดอร์เว็บถูกแก้ ลบ หรือมีการ deploy (ไฟล์เปลี่ยนพร้อมกันจำนวนมาก)',
+    impact: 'ส่วนใหญ่เป็นงานปกติของทีม แต่ใช้ตรวจย้อนหลังได้ว่าไฟล์ไหนเปลี่ยนเมื่อไร',
+    defend: ['ตรวจว่าตรงกับรอบ deploy ของทีมหรือไม่ — ถ้าไม่มีใครแก้ ให้ตรวจไฟล์นั้นทันที'],
+    refs: [],
+  },
+  compromise_chain: {
+    label: '⚠ น่าจะถูกเจาะสำเร็จ (เหตุการณ์ต่อเนื่อง)',
+    what: 'Sentinel เชื่อมเหตุการณ์หลายจุดเข้าด้วยกัน เช่น มีการโจมตีเว็บที่เซิร์ฟเวอร์ตอบรับ แล้วตามด้วยไฟล์สคริปต์ใหม่บนเว็บ หรือมีคนเรียกไฟล์ที่สงสัยว่าเป็น web shell ผ่านเว็บ',
+    impact: 'มีโอกาสสูงที่ผู้โจมตีเข้ามาใน server ได้แล้ว และกำลังใช้ web shell สั่งงาน',
+    defend: [
+      'บล็อก IP ที่เกี่ยวข้องที่ firewall / IIS ทันที',
+      'แยกไฟล์ที่สงสัยออกไปเก็บเป็นหลักฐาน แล้วลบออกจากเว็บ',
+      'ตรวจ Windows Event Log ช่วงเวลาเดียวกัน: user ใหม่, service ใหม่, scheduled task ใหม่',
+      'เปลี่ยนรหัสผ่าน/connection string/คีย์ที่อยู่บน server ทั้งหมด',
+      'แจ้งหัวหน้าทีม/ผู้รับผิดชอบตามขั้นตอนรับมือเหตุการณ์ (incident response)',
+    ],
+    refs: ['https://attack.mitre.org/techniques/T1505/003/'],
+  },
+
+  /* ---------- จาก agent: Windows Event Log ---------- */
+  win_logon_fail: {
+    label: 'ล็อกอิน Windows ผิดหลายครั้ง',
+    what: 'มีการล็อกอินเข้า server (RDP, SMB, ฯลฯ) ด้วยรหัสผ่านผิดซ้ำ ๆ จาก IP เดียว (Event 4625)',
+    impact: 'ถ้าเดารหัสผ่านถูก ผู้โจมตีจะได้สิทธิ์เข้า server โดยตรง',
+    defend: [
+      'อย่าเปิด RDP (3389) สู่อินเทอร์เน็ต — ใช้ VPN หรือ RD Gateway',
+      'ตั้ง Account Lockout Policy และใช้รหัสผ่านยาว/MFA สำหรับบัญชีผู้ดูแล',
+      'บล็อก IP ต้นทางที่ Windows Firewall',
+    ],
+    refs: ['https://attack.mitre.org/techniques/T1110/'],
+  },
+  win_user_created: {
+    label: 'สร้างบัญชีผู้ใช้ใหม่บน server',
+    what: 'มีการสร้าง local user ใหม่บน server (Event 4720)',
+    impact: 'ผู้โจมตีมักสร้างบัญชีไว้เป็นประตูหลังเพื่อกลับเข้ามาภายหลัง',
+    defend: ['ยืนยันกับทีมว่ามีคนสร้างจริง — ถ้าไม่มี ให้ปิดบัญชีทันทีและตรวจว่าสร้างจาก process ใด'],
+    refs: ['https://attack.mitre.org/techniques/T1136/001/'],
+  },
+  win_admin_added: {
+    label: 'เพิ่มผู้ใช้เข้ากลุ่ม Administrators',
+    what: 'มีบัญชีถูกเพิ่มเข้ากลุ่มผู้ดูแลระบบ (Event 4732 / 4728 / 4756)',
+    impact: 'ได้สิทธิ์สูงสุดบน server หรือโดเมน',
+    defend: ['ยืนยันกับทีมทันที — ถ้าไม่มีใครทำ ให้ถอดออกจากกลุ่ม ปิดบัญชี และตรวจทั้งเครื่อง'],
+    refs: ['https://attack.mitre.org/techniques/T1098/'],
+  },
+  win_service_installed: {
+    label: 'ติดตั้ง Windows Service ใหม่',
+    what: 'มี service ใหม่ถูกติดตั้งบน server (Event 7045) — ระดับวิกฤตเมื่อ service รัน PowerShell/cmd หรือไฟล์ในโฟลเดอร์ชั่วคราว',
+    impact: 'ผู้โจมตีใช้ service เพื่อรันโค้ดด้วยสิทธิ์ SYSTEM และเริ่มเองทุกครั้งที่เปิดเครื่อง',
+    defend: ['ตรวจ ImagePath ของ service ว่าเป็นโปรแกรมที่ทีมติดตั้งหรือไม่ ถ้าไม่ใช่ให้หยุดและลบ service พร้อมเก็บไฟล์เป็นหลักฐาน'],
+    refs: ['https://attack.mitre.org/techniques/T1543/003/'],
+  },
+  win_task_created: {
+    label: 'สร้าง Scheduled Task ใหม่',
+    what: 'มี scheduled task ใหม่บน server (Event 4698)',
+    impact: 'ใช้ฝังตัวให้โค้ดของผู้โจมตีรันซ้ำตามเวลา',
+    defend: ['เปิด Task Scheduler ตรวจคำสั่งของ task — ถ้าไม่รู้จัก ให้ปิดและเก็บเป็นหลักฐาน'],
+    refs: ['https://attack.mitre.org/techniques/T1053/005/'],
+  },
+  win_log_cleared: {
+    label: 'ล้าง Security Log',
+    what: 'มีคนล้าง Windows Security Event Log (Event 1102)',
+    impact: 'สัญญาณชัดว่ามีคนพยายามลบร่องรอย — แทบไม่เกิดในงานปกติ',
+    defend: ['ถือเป็นเหตุการณ์ความปลอดภัยทันที ตรวจว่าใครล้าง และส่ง log ไปเก็บนอกเครื่อง (เช่น Sentinel/SIEM) เสมอ'],
+    refs: ['https://attack.mitre.org/techniques/T1070/001/'],
+  },
+  win_defender_off: {
+    label: 'ปิดการป้องกันของ Microsoft Defender',
+    what: 'Real-time protection หรือการตั้งค่าสำคัญของ Defender ถูกปิด/เปลี่ยน (Event 5001 / 5010 / 5012)',
+    impact: 'ผู้โจมตีปิดแอนตี้ไวรัสก่อนวางมัลแวร์หรือ web shell',
+    defend: ['เปิดกลับทันที เปิด Tamper Protection และตรวจว่าใคร/อะไรปิด'],
+    refs: ['https://attack.mitre.org/techniques/T1562/001/'],
+  },
+  win_malware: {
+    label: 'Defender พบมัลแวร์',
+    what: 'Microsoft Defender ตรวจพบไฟล์อันตรายบน server (Event 1116 / 1117)',
+    impact: 'มีไฟล์อันตรายถูกนำเข้ามาแล้ว — ถ้าอยู่ในโฟลเดอร์เว็บอาจเป็น web shell',
+    defend: ['ดูชื่อและที่อยู่ไฟล์ในรายละเอียด ตรวจว่า Defender กักกัน (quarantine) สำเร็จ และหาว่าไฟล์เข้ามาทางไหน'],
+    refs: [],
+  },
+  win_ps_suspicious: {
+    label: 'PowerShell น่าสงสัยบน server',
+    what: 'Windows บันทึกสคริปต์ PowerShell ที่มีลักษณะอันตราย (Event 4104 ระดับ Warning) — เช่น ถอดรหัส base64, ดาวน์โหลดแล้วรัน, เรียก API ระดับต่ำ',
+    impact: 'มักเป็นขั้นตอนหลังเจาะสำเร็จ: ดาวน์โหลดเครื่องมือ ขโมยรหัสผ่าน หรือปิดการป้องกัน',
+    defend: ['ดูสคริปต์ในรายละเอียดว่าใครรันและรันจาก process ใด ถ้าไม่ใช่งานของทีมให้ถือว่าเป็นเหตุการณ์ความปลอดภัย'],
+    refs: ['https://attack.mitre.org/techniques/T1059/001/'],
+  },
 };
 
 export function defenseFor(type) {

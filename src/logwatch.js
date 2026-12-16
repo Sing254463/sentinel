@@ -9,6 +9,7 @@ import * as store from './db.js';
 import { inspect } from './detector.js';
 import { checkResponse } from './behavior.js';
 import { record } from './pipeline.js';
+import { onWebRequest } from './hostwatch.js';
 
 /* ---------- Nginx / Apache combined ---------- */
 // 1.2.3.4 - - [10/Oct/2026:13:55:36 +0700] "GET /path?x=1 HTTP/1.1" 200 2326 "referer" "user-agent"
@@ -84,6 +85,7 @@ function handleRecord(r, source) {
   const found = inspect({ path: r.path, query: r.query, headers });
   if (found) record({ ...base, ...found });
   for (const b of checkResponse(r, r.ts)) record({ ...base, ...b });
+  onWebRequest(r, source); // มีคนเรียกไฟล์ที่สงสัยว่าเป็น web shell ไหม
 }
 
 /**

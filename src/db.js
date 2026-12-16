@@ -159,7 +159,7 @@ export function overview(since, bucketMs) {
       `SELECT COUNT(*) AS events,
               SUM(CASE WHEN severity IN ('critical','high') THEN 1 ELSE 0 END) AS severe,
               SUM(CASE WHEN severity = 'critical' THEN 1 ELSE 0 END) AS critical,
-              COUNT(DISTINCT ip) AS ips,
+              COUNT(DISTINCT CASE WHEN ip <> '-' THEN ip END) AS ips,
               SUM(CASE WHEN type IN ('honeypot','canary_used') THEN 1 ELSE 0 END) AS honeypot,
               SUM(CASE WHEN action = 'blocked' THEN 1 ELSE 0 END) AS blockedEvents
        FROM events WHERE ts >= ?`,
@@ -189,15 +189,28 @@ export function overview(since, bucketMs) {
       `SELECT ip, COUNT(*) AS n, SUM(score) AS score, MAX(ts) AS last, MIN(ts) AS first,
               GROUP_CONCAT(DISTINCT type) AS types,
               MAX(CASE severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 ELSE 1 END) AS maxSev
-       FROM events WHERE ts >= ? GROUP BY ip ORDER BY score DESC, n DESC LIMIT 10`,
+       FROM events WHERE ts >= ? AND ip <> '-' GROUP BY ip ORDER BY score DESC, n DESC LIMIT 10`,
     )
     .all(since);
 
   return { kpi, traffic, timeline, types, topIps };
 }
 
+/** เหตุการณ์ของแหล่งข้อมูลหนึ่งในช่วงเวลา (ใช้เชื่อมโยงเหตุการณ์) — เรียงล่าสุดก่อน */
+export function recentEvents({ source, since, until = Date.now(), types = [], minSeverity = 'low', limit = 20 }) {
+  const sevs = ['low', 'medium', 'high', 'critical'].slice(['low', 'medium', 'high', 'critical'].indexOf(minSeverity));
+  const tq = types.length ? `AND type IN (${types.map(() => '?').join(',')})` : '';
+  return db
+    .prepare(
+      `SELECT * FROM events WHERE source = ? AND ts >= ? AND ts <= ? ${tq}
+       AND severity IN (${sevs.map(() => '?').join(',')}) ORDER BY ts DESC LIMIT ?`,
+    )
+    .all(source, since, until, ...types, ...sevs, limit)
+    .map(hydrate);
+}
+
 export function eventsCsv(since) {
-  return db.prepare('SELECT id, ts, ip, method, path, query, type, severity, score, action, status, source, ua, evidence FROM events WHERE ts >= ? ORDER BY ts DESC').all(since);
+  return db.prepare('SELECT id, ts, ip, method, path, query, type, severity, score, action, status, source, ua, evidence, rules FROM events WHERE ts >= ? ORDER BY ts DESC').all(since);
 }
 
 export function pruneOld(days) {

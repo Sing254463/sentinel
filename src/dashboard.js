@@ -11,7 +11,8 @@ import { cveReport, kevEntry, kevLoaded, kevStatus, refreshKev } from './kev.js'
 import { checkResponse } from './behavior.js';
 import { record, pickHeaders, currentScore } from './pipeline.js';
 import { DEFENSE, defenseFor } from './defense.js';
-import { configuredChannels, testAlert } from './alerts.js';
+import { mitreFor } from './mitre.js';
+import { configuredChannels, testAlert, alertSettings, saveAlertSettings } from './alerts.js';
 import { trapList } from './honeypot.js';
 import { collectorStatus, setCollectorEnabled } from './collector.js';
 import { listAgents, removeAgent } from './agents.js';
@@ -203,13 +204,14 @@ async function route(req, res) {
   if (m) {
     const e = store.getEvent(Number(m[1]));
     if (!e) return json(res, 404, { error: 'not found' });
-    return json(res, 200, { event: e, defense: defenseFor(e.type), cves: cveReport(cvesForRules(e.rules)), kevLoaded: kevLoaded(), blocked: store.isBlocked(e.ip), ipScore: Math.round(currentScore(e.ip)) });
+    return json(res, 200, { event: e, mitre: mitreFor(e), defense: defenseFor(e.type), cves: cveReport(cvesForRules(e.rules)), kevLoaded: kevLoaded(), blocked: store.isBlocked(e.ip), ipScore: Math.round(currentScore(e.ip)) });
   }
 
   if (p === '/api/export.csv') {
     const r = rangeOf(url);
     const rows = store.eventsCsv(r.since);
-    const cols = ['id', 'ts', 'ip', 'method', 'path', 'query', 'type', 'severity', 'score', 'action', 'status', 'source', 'ua', 'evidence'];
+    const cols = ['id', 'ts', 'ip', 'method', 'path', 'query', 'type', 'severity', 'score', 'action', 'status', 'source', 'ua', 'evidence', 'mitre'];
+    for (const r0 of rows) r0.mitre = mitreFor({ type: r0.type, rules: typeof r0.rules === 'string' ? JSON.parse(r0.rules || '[]') : r0.rules }).map((t) => t.id).join(' ');
     const cell = (v) => {
       let s = v == null ? '' : String(v);
       if (/^[=+\-@]/.test(s)) s = "'" + s; // กัน CSV/formula injection ตอนเปิดใน Excel
@@ -335,7 +337,22 @@ async function route(req, res) {
     }
   }
   if (p === '/api/exploit/stop' && req.method === 'POST') return json(res, 200, { stopped: stopExploitScan() });
-  if (p === '/api/test-alert' && req.method === 'POST') return json(res, 200, await testAlert());
+  if (p === '/api/test-alert' && req.method === 'POST') {
+    const { channel } = await readJson(req).catch(() => ({}));
+    return json(res, 200, await testAlert(typeof channel === 'string' ? channel : undefined));
+  }
+  if (p === '/api/alerts' && req.method === 'GET') return json(res, 200, alertSettings());
+  if (p === '/api/alerts' && req.method === 'POST') {
+    // บังคับ JSON: เว็บอื่นส่งฟอร์มข้ามโดเมนมาแก้ปลายทางแจ้งเตือนไม่ได้ (เบราว์เซอร์ต้องขอ preflight ก่อน ซึ่งเราไม่อนุญาต)
+    if (!String(req.headers['content-type'] || '').startsWith('application/json')) return json(res, 415, { error: 'ต้องส่งเป็น JSON' });
+    try {
+      const st = saveAlertSettings(await readJson(req));
+      bus.emit('config', { alerts: true });
+      return json(res, 200, st);
+    } catch (err) {
+      return json(res, 400, { error: err.message });
+    }
+  }
 
   return json(res, 404, { error: 'not found' });
 }

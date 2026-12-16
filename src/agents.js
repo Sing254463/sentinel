@@ -27,6 +27,10 @@ export function touchAgent(agent, remoteIp, { lines = 0, status } = {}) {
     name,
     host: String(agent?.host || '').slice(0, 80),
     version: String(agent?.version || '').slice(0, 20),
+    // ความสามารถของ agent รุ่น 1.2+ : เฝ้าไฟล์บนเว็บ (FIM) และ Windows Event Log
+    fim: agent?.fim != null ? String(agent.fim).slice(0, 300) : prev?.fim,
+    fimFiles: agent?.fimFiles != null ? Number(agent.fimFiles) || 0 : prev?.fimFiles,
+    eventLog: agent?.eventLog != null ? Boolean(agent.eventLog) : prev?.eventLog,
     ip: remoteIp,
     firstSeen: prev?.firstSeen || now,
     lastSeen: now,

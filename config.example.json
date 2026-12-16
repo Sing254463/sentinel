@@ -39,6 +39,7 @@
   "alerts": {
     "minSeverity": "high",
     "cooldownSec": 300,
+    "office365": { "tenantId": "", "clientId": "", "clientSecret": "", "from": "", "to": [], "minSeverity": "" },
     "discord": { "webhookUrl": "" },
     "telegram": { "botToken": "", "chatId": "" },
     "line": { "channelAccessToken": "", "to": "" },

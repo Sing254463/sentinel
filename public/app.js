@@ -376,7 +376,7 @@ function renderInfo() {
   const rows = [
     ['ตัวดักจับ', `<span class="mono">${esc(i.sensor)}</span> → <span class="mono">${esc(i.upstream || '-')}</span>`],
     ['โหมด', i.mode === 'block' ? `บล็อกคำขอระดับ${esc(SEV_TH[i.blockSeverity])}ขึ้นไป · บล็อก IP อัตโนมัติเมื่อคะแนน ≥ ${i.autoBlockScore} (${i.autoBlockMinutes} นาที)` : 'บันทึกและแจ้งเตือนอย่างเดียว ไม่บล็อก'],
-    ['แจ้งเตือน', i.alertChannels.length ? `${esc(i.alertChannels.join(', '))} · ระดับ${esc(SEV_TH[i.alertMinSeverity])}ขึ้นไป · ส่งแล้ว ${fmtN(i.alertsSent)} ครั้ง${i.alertErrors ? ` · ผิดพลาด ${fmtN(i.alertErrors)}` : ''}` : '<span class="muted">ยังไม่ได้ตั้งค่า — ใส่ Discord / Telegram / LINE ใน config.json</span>'],
+    ['แจ้งเตือน', i.alertChannels.length ? `${esc(i.alertChannels.join(', '))} · ระดับ${esc(SEV_TH[i.alertMinSeverity])}ขึ้นไป · ส่งแล้ว ${fmtN(i.alertsSent)} ครั้ง${i.alertErrors ? ` · ผิดพลาด ${fmtN(i.alertErrors)}` : ''}` : '<span class="muted">ยังไม่ได้ตั้งค่า — ตั้งได้ที่การ์ด "ตั้งค่าการแจ้งเตือน" ด้านล่าง</span>'],
     ['กับดัก', traps.length ? `<div class="chips">${traps.map((p) => `<span class="chip mono">${esc(p)}</span>`).join('')}</div>` : '<span class="muted">ปิดอยู่</span>'],
     ['ไฟล์ log ที่เฝ้าดู', i.logFiles.length ? i.logFiles.map((f) => `<span class="mono">${esc(f)}</span>`).join('<br>') : '<span class="muted">ไม่มี</span>'],
     ['ทำงานมาแล้ว', ago(i.startedAt).replace('ที่แล้ว', '')],
@@ -1039,7 +1039,7 @@ function renderCollector() {
         <thead><tr><th>ชื่อ</th><th>สถานะ</th><th class="hide-sm">เครื่อง</th><th class="hide-sm">IP</th><th>ติดต่อล่าสุด</th><th class="num">log ที่ได้รับ</th><th></th></tr></thead><tbody>
         ${c.agents
           .map(
-            (a) => `<tr style="cursor:default"><td><b>${esc(a.name)}</b><div class="hint hide-sm mono">${esc(a.status?.file || a.status?.logDir || '')}</div></td>
+            (a) => `<tr style="cursor:default"><td><b>${esc(a.name)}</b> <span class="hint">v${esc(a.version)}</span><div class="hint hide-sm mono">${esc(a.status?.file || a.status?.logDir || '')}</div>${agentFeatures(a)}</td>
             <td>${a.online ? '<span class="status-on">● ออนไลน์</span>' : '<span class="status-off">● ขาดการติดต่อ</span>'}</td>
             <td class="hide-sm">${esc(a.host)}</td><td class="hide-sm mono">${esc(a.ip)}</td>
             <td class="time">${ago(a.lastSeen)}</td><td class="num">${fmtN(a.linesTotal)} บรรทัด</td>
@@ -1074,7 +1074,9 @@ function renderCollector() {
         <span class="s-note">ควรขึ้น <b>OK - Sentinel answered</b></span>
         <div class="cmd"><pre class="code mono">${esc(cmdTest)}</pre><button class="btn small" data-copy="${esc(cmdTest)}">คัดลอก</button></div></li>
       <li><span class="s-title">ติดตั้งให้ทำงานตลอด (เริ่มเองเมื่อ server รีสตาร์ต)</span>
-        <span class="s-note">ถ้า server มีหลายเว็บ agent จะถามให้ระบุ <span class="mono">-Site "ชื่อเว็บ"</span> · ถอนการติดตั้งด้วย <span class="mono">-Uninstall</span></span>
+        <span class="s-note">ถ้า server มีหลายเว็บ agent จะถามให้ระบุ <span class="mono">-Site "ชื่อเว็บ"</span> · ถอนการติดตั้งด้วย <span class="mono">-Uninstall</span><br>
+          นอกจาก log แล้ว agent จะ<b>เฝ้าไฟล์ในโฟลเดอร์เว็บ</b> (จับ web shell / web.config ถูกแก้) และ<b>อ่าน Windows Event Log ที่สำคัญ</b> ให้ด้วย —
+          ถ้าหาโฟลเดอร์เว็บเองไม่เจอ ให้เพิ่ม <span class="mono">-WebRoot "D:\\sites\\myweb"</span> · ปิดได้ด้วย <span class="mono">-NoFim</span> / <span class="mono">-NoEventLog</span></span>
         <div class="cmd"><pre class="code mono">${esc(cmdInstall)}</pre><button class="btn small" data-copy="${esc(cmdInstall)}">คัดลอก</button></div></li>
     </ol>
     <div class="callout"><b>ถ้าขั้นที่ 3 ไม่ผ่าน</b> — ส่วนใหญ่เป็นที่ Windows Firewall ของ <b>เครื่องนี้</b> (ตอนเปิดรับข้อมูลครั้งแรก Windows อาจถามให้อนุญาต ให้เลือก <i>Private networks</i>)
@@ -1089,6 +1091,17 @@ function renderCollector() {
     storage(() => localStorage.setItem('sentinel-collector-ip', chosenIp));
     renderCollector();
   });
+}
+
+// สถานะการเฝ้าไฟล์ (FIM) และ Windows Event Log ของ agent รุ่น 1.2 ขึ้นไป
+function agentFeatures(a) {
+  if (a.fim == null && a.eventLog == null) return '<div class="hint">รุ่นเก่า: อ่าน log ของ IIS อย่างเดียว — รัน -Install ซ้ำด้วยไฟล์ใหม่เพื่อเฝ้าไฟล์และ Event Log</div>';
+  const fim =
+    a.fim === 'off' ? '<span class="chip">เฝ้าไฟล์: ปิด</span>'
+    : a.fim === 'not-found' ? '<span class="chip" title="ระบุ -WebRoot ตอนติดตั้ง">เฝ้าไฟล์: ไม่พบโฟลเดอร์เว็บ</span>'
+    : `<span class="chip" title="${esc(a.fim)}">เฝ้าไฟล์ ${a.fimFiles != null ? fmtN(a.fimFiles) + ' ไฟล์' : ''}</span>`;
+  const evt = `<span class="chip">Event Log: ${a.eventLog ? 'เปิด' : 'ปิด'}</span>`;
+  return `<div class="chips" style="margin-top:4px">${fim}${evt}</div>`;
 }
 
 $('#collector-toggle').addEventListener('click', async () => {
@@ -1138,8 +1151,18 @@ function scheduleOverview() {
 }
 
 /* ---------- drawer ---------- */
+// เหตุการณ์ระดับเครื่องจาก agent (ไฟล์/Event Log) — ไม่ใช่คำขอ HTTP
+const HOST_EVENT = (e) => !e.path && /^(?:web_|webshell_|win_)/.test(e.type);
+function prettyJson(s) {
+  try {
+    return JSON.stringify(JSON.parse(s), null, 2);
+  } catch {
+    return s;
+  }
+}
+
 async function openEvent(id) {
-  const { event: e, defense: d, cves, kevLoaded, blocked, ipScore } = await api(`/api/events/${id}`);
+  const { event: e, mitre, defense: d, cves, kevLoaded, blocked, ipScore } = await api(`/api/events/${id}`);
   $('#d-title').innerHTML = `${sevBadge(e.severity)} &nbsp;${esc(label(e.type))}`;
   const rawReq = `${e.method || ''} ${e.path || ''}${e.query ? '?' + e.query : ''}`.trim();
   const decoded = readable(rawReq);
@@ -1150,19 +1173,20 @@ async function openEvent(id) {
   $('#d-body').innerHTML = `
     <dl class="kv">
       <dt>เวลา</dt><dd>${esc(fullTime(e.ts))} <span class="hint">(${ago(e.ts)})</span></dd>
-      <dt>IP</dt><dd class="mono">${esc(e.ip)} <span class="hint">คะแนนความเสี่ยงตอนนี้ ${fmtN(ipScore)}</span></dd>
+      ${e.ip === '-' ? '' : `<dt>IP</dt><dd class="mono">${esc(e.ip)} <span class="hint">คะแนนความเสี่ยงตอนนี้ ${fmtN(ipScore)}</span></dd>`}
       <dt>ผลลัพธ์</dt><dd>${actBadge(e.action)} ${e.status ? `<span class="hint">HTTP ${e.status}</span>` : ''}</dd>
       <dt>แหล่งข้อมูล</dt><dd>${esc(e.source || '-')}</dd>
       <dt>กฎที่ตรง</dt><dd><div class="chips">${(e.rules || []).map((r) => `<span class="chip mono">${esc(r.rule)}</span>`).join('') || '-'}</div></dd>
+      ${mitre?.length ? `<dt>MITRE ATT&amp;CK</dt><dd><div class="mitre">${mitre.map((t) => `<a href="${esc(t.url)}" target="_blank" rel="noopener noreferrer" title="${esc(t.name)}"><b class="mono">${esc(t.id)}</b> ${esc(t.name)} <span class="hint">· ${esc(t.tacticTh)}</span></a>`).join('')}</div></dd>` : ''}
     </dl>
     <div class="row-actions">
-      ${blocked ? `<button class="btn" data-unblock="${esc(e.ip)}">ปลดบล็อก ${esc(e.ip)}</button>` : `<button class="btn danger" data-block="${esc(e.ip)}">บล็อก ${esc(e.ip)} 1 วัน</button>`}
-      <button class="btn" data-filter-ip="${esc(e.ip)}">ดูทุกเหตุการณ์จาก IP นี้</button>
+      ${e.ip === '-' ? '' : blocked ? `<button class="btn" data-unblock="${esc(e.ip)}">ปลดบล็อก ${esc(e.ip)}</button>` : `<button class="btn danger" data-block="${esc(e.ip)}">บล็อก ${esc(e.ip)} 1 วัน</button>`}
+      ${e.ip === '-' ? '' : `<button class="btn" data-filter-ip="${esc(e.ip)}">ดูทุกเหตุการณ์จาก IP นี้</button>`}
     </div>
-    <div><h3>คำขอ</h3><pre class="code">${esc(req) || '-'}</pre></div>
-    <div><h3>หลักฐาน (ส่วนที่ตรงกับกฎ)</h3><pre class="code">${esc(e.evidence || '-')}</pre></div>
-    ${e.body ? `<div><h3>Body (ปิดบังรหัสผ่าน/โทเคนแล้ว)</h3><pre class="code">${esc(e.body)}</pre></div>` : ''}
-    <div><h3>Headers</h3><pre class="code">${esc(headers || '-')}</pre></div>
+    ${req ? `<div><h3>คำขอ</h3><pre class="code">${esc(req)}</pre></div>` : ''}
+    <div><h3>${HOST_EVENT(e) ? 'รายละเอียด' : 'หลักฐาน (ส่วนที่ตรงกับกฎ)'}</h3><pre class="code">${esc(e.evidence || '-')}</pre></div>
+    ${e.body ? `<div><h3>${HOST_EVENT(e) ? 'ข้อมูลเพิ่มเติม' : 'Body (ปิดบังรหัสผ่าน/โทเคนแล้ว)'}</h3><pre class="code">${esc(HOST_EVENT(e) ? prettyJson(e.body) : e.body)}</pre></div>` : ''}
+    ${headers ? `<div><h3>Headers</h3><pre class="code">${esc(headers)}</pre></div>` : ''}
     ${cveBlock(cves, kevLoaded, 'CVE ที่คำขอนี้พยายามโจมตี — ถ้าเว็บไม่ได้ใช้ซอฟต์แวร์นั้น การโจมตีจะไม่สำเร็จ แต่ถ้าใช้อยู่ ให้รีบอัปเดต')}
     <div class="defense">
       <h3>🛡️ วิธีป้องกัน: ${esc(d.label)}</h3>
@@ -1369,8 +1393,9 @@ function connect() {
     loadBlocks().then(scheduleOverview);
   });
   es.addEventListener('unblock', () => loadBlocks().then(scheduleOverview));
-  es.addEventListener('config', () => {
+  es.addEventListener('config', (m) => {
     api('/api/info').then((i) => ((state.info = i), renderInfo()));
+    if (JSON.parse(m.data || '{}').alerts) loadAlerts().catch(() => {});
     loadCollector().catch(() => {});
   });
   es.addEventListener('session', (m) => {
@@ -1477,14 +1502,148 @@ $('#block-form').addEventListener('submit', async (e) => {
   }
 });
 
-$('#test-alert').addEventListener('click', async () => {
-  const r = await api('/api/test-alert', { method: 'POST' });
+function toastTestResult(r) {
   const entries = Object.entries(r);
+  const lbl = (k) => alertsState.data?.channels[k]?.label || k;
   toast({
     title: entries.length ? 'ผลการทดสอบแจ้งเตือน' : 'ยังไม่ได้ตั้งค่าช่องทางแจ้งเตือน',
-    body: entries.length ? entries.map(([k, v]) => `${k}: ${v === 'ok' ? 'สำเร็จ' : v}`).join(' · ') : 'ใส่ค่าใน config.json แล้วรีสตาร์ต',
-    color: 'var(--accent)',
+    body: entries.length ? entries.map(([k, v]) => `${lbl(k)}: ${v === 'ok' ? 'สำเร็จ ✓' : v}`).join(' · ') : 'ตั้งค่าได้ที่การ์ด "ตั้งค่าการแจ้งเตือน"',
+    color: entries.some(([, v]) => v !== 'ok') ? 'var(--sev-critical)' : 'var(--accent)',
   });
+}
+
+$('#test-alert').addEventListener('click', async () => toastTestResult(await api('/api/test-alert', { method: 'POST' })));
+
+/* ---------- ตั้งค่าการแจ้งเตือน ---------- */
+const alertsState = { data: null };
+// [field, ป้าย, คำอธิบาย, เป็นค่าลับ]
+const ALERT_FIELDS = {
+  office365: [
+    ['tenantId', 'Directory (tenant) ID', 'GUID หรือโดเมน เช่น contoso.onmicrosoft.com'],
+    ['clientId', 'Application (client) ID', 'GUID ของแอปที่ลงทะเบียนใน Entra ID'],
+    ['clientSecret', 'Client secret (Value)', 'ใช้ค่า Value ไม่ใช่ Secret ID', true],
+    ['from', 'อีเมลผู้ส่ง', 'กล่องจดหมายที่มีอยู่จริง เช่น sentinel@contoso.com'],
+    ['to', 'อีเมลผู้รับ', 'หลายคนคั่นด้วย , (หรือใช้อีเมลกลุ่ม)'],
+  ],
+  discord: [['webhookUrl', 'Webhook URL', 'Server Settings → Integrations → Webhooks', true]],
+  telegram: [
+    ['botToken', 'Bot token', 'สร้างจาก @BotFather', true],
+    ['chatId', 'Chat ID', 'ID ของแชต/กลุ่ม เช่น -1001234567890'],
+  ],
+  line: [
+    ['channelAccessToken', 'Channel access token', 'LINE Developers → Messaging API', true],
+    ['to', 'userId / groupId', 'ขึ้นต้นด้วย U (ผู้ใช้) หรือ C (กลุ่ม)'],
+  ],
+  webhook: [['url', 'URL', 'Sentinel จะ POST JSON ของเหตุการณ์ไปที่นี่', true]],
+};
+const O365_GUIDE = `<div class="callout" style="margin:0 0 10px"><b>ตั้งค่าใน Microsoft 365 (ทำครั้งเดียว โดย admin ของ M365)</b>
+  <ol style="margin:6px 0 0;padding-left:18px">
+    <li>Microsoft Entra admin center → <b>App registrations</b> → <b>New registration</b> (ตั้งชื่อเช่น Sentinel Alerts)</li>
+    <li>คัดลอก <b>Directory (tenant) ID</b> และ <b>Application (client) ID</b> จากหน้า Overview มาใส่ด้านล่าง</li>
+    <li><b>Certificates &amp; secrets</b> → New client secret → คัดลอกช่อง <b>Value</b> (จะแสดงครั้งเดียว) · จดวันหมดอายุไว้ด้วย</li>
+    <li><b>API permissions</b> → Add → Microsoft Graph → <b>Application permissions</b> → <b>Mail.Send</b> → กด <b>Grant admin consent</b></li>
+    <li>แนะนำ: จำกัดให้แอปส่งได้เฉพาะกล่องจดหมายผู้ส่ง ด้วย <b>RBAC for Applications</b> ใน Exchange Online (ค่าเริ่มต้น Mail.Send ส่งในนามใครก็ได้ในองค์กร)</li>
+  </ol></div>`;
+const sevOptions = (cur, inherit) =>
+  (inherit ? [`<option value="" ${!cur ? 'selected' : ''}>ตามค่ารวม (${esc(SEV_TH[alertsState.data.minSeverity])}ขึ้นไป)</option>`] : [])
+    .concat(['low', 'medium', 'high', 'critical'].map((s) => `<option value="${s}" ${cur === s ? 'selected' : ''}>${SEV_TH[s]}ขึ้นไป</option>`))
+    .join('');
+
+async function loadAlerts() {
+  alertsState.data = await api('/api/alerts');
+  renderAlerts();
+}
+
+function renderAlerts() {
+  const d = alertsState.data;
+  if (!d) return;
+  const open = new Set([...document.querySelectorAll('#alerts-body details[open]')].map((x) => x.dataset.ch));
+  const chBlock = (name) => {
+    const ch = d.channels[name];
+    const inputs = ALERT_FIELDS[name]
+      .map(([f, lbl, hint, secret]) => {
+        const v = ch.fields[f];
+        const input = secret
+          ? `<input type="password" name="${f}" autocomplete="new-password" placeholder="${v.set ? esc(v.masked) + ' (ตั้งไว้แล้ว — เว้นว่างเพื่อใช้ค่าเดิม)' : 'ยังไม่ได้ตั้ง'}">`
+          : `<input name="${f}" value="${esc(v)}" autocomplete="off">`;
+        return `<label class="af"><span>${esc(lbl)}</span>${input}<small class="hint">${esc(hint)}</small></label>`;
+      })
+      .join('');
+    return `<details class="alert-ch" data-ch="${name}" ${open.has(name) || (!open.size && name === 'office365' && !ch.ready) ? 'open' : ''}>
+      <summary><b>${esc(ch.label)}</b> ${ch.ready ? '<span class="status-on">● ใช้งานอยู่</span>' : '<span class="muted">ยังไม่ได้ตั้งค่า</span>'}
+        ${ch.ready && ch.fields.minSeverity ? `<span class="chip">${esc(SEV_TH[ch.fields.minSeverity])}ขึ้นไป</span>` : ''}</summary>
+      <form class="alert-form" data-ch="${name}">
+        ${name === 'office365' ? O365_GUIDE : ''}
+        <div class="af-grid">${inputs}
+          <label class="af"><span>ส่งเมื่อระดับ</span><select name="minSeverity">${sevOptions(ch.fields.minSeverity, true)}</select><small class="hint">ระดับต่ำสุดที่ช่องทางนี้จะได้รับ</small></label>
+        </div>
+        <div class="af-actions">
+          <button class="btn primary">บันทึก</button>
+          <button type="button" class="btn" data-alert-test>บันทึกและทดสอบ</button>
+          ${ch.ready ? '<button type="button" class="btn ghost" data-alert-clear>ลบการตั้งค่า</button>' : ''}
+        </div>
+      </form>
+    </details>`;
+  };
+  $('#alerts-body').innerHTML = `
+    <form class="inline-form alert-global" id="alert-global">
+      <label>ค่ารวม: ส่งเมื่อระดับ <select name="minSeverity">${sevOptions(d.minSeverity, false)}</select></label>
+      <label>ไม่ส่งซ้ำ (IP + ประเภทเดิม) ภายใน <input name="cooldownSec" type="number" min="0" max="86400" value="${d.cooldownSec}" style="width:90px;min-width:0;flex:none"> วินาที</label>
+      <button class="btn">บันทึก</button>
+    </form>
+    ${Object.keys(ALERT_FIELDS).map(chBlock).join('')}`;
+}
+
+function alertFormValues(form) {
+  const name = form.dataset.ch;
+  const values = {};
+  for (const [f, , , secret] of ALERT_FIELDS[name]) {
+    const v = form.elements[f].value.trim();
+    if (secret && !v) continue; // ค่าลับว่าง = ใช้ค่าเดิม
+    values[f] = v;
+  }
+  values.minSeverity = form.elements.minSeverity.value;
+  return { name, values };
+}
+
+async function saveAlerts(body, okTitle) {
+  try {
+    alertsState.data = await api('/api/alerts', { method: 'POST', body });
+    renderAlerts();
+    if (okTitle) toast({ title: okTitle, color: 'var(--accent)' });
+    return true;
+  } catch (err) {
+    toast({ title: 'บันทึกไม่สำเร็จ', body: err.message, color: 'var(--sev-critical)' });
+    return false;
+  }
+}
+
+$('#alerts-body').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (e.target.id === 'alert-global') {
+    const fd = new FormData(e.target);
+    return saveAlerts({ minSeverity: fd.get('minSeverity'), cooldownSec: Number(fd.get('cooldownSec')) }, 'บันทึกค่ารวมแล้ว');
+  }
+  const { name, values } = alertFormValues(e.target);
+  saveAlerts({ channels: { [name]: values } }, `บันทึก ${alertsState.data.channels[name].label} แล้ว`);
+});
+
+$('#alerts-body').addEventListener('click', async (e) => {
+  const form = e.target.closest('form.alert-form');
+  if (!form) return;
+  const name = form.dataset.ch;
+  if (e.target.closest('[data-alert-test]')) {
+    const btn = e.target.closest('[data-alert-test]');
+    btn.disabled = true;
+    btn.textContent = 'กำลังทดสอบ…';
+    const { values } = alertFormValues(form);
+    if (await saveAlerts({ channels: { [name]: values } })) toastTestResult(await api('/api/test-alert', { method: 'POST', body: { channel: name } }));
+    else (btn.disabled = false), (btn.textContent = 'บันทึกและทดสอบ');
+    return;
+  }
+  if (e.target.closest('[data-alert-clear]') && confirm(`ลบการตั้งค่า ${alertsState.data.channels[name].label}?\nช่องทางนี้จะหยุดส่งแจ้งเตือน`)) {
+    saveAlerts({ clear: [name] }, `ลบการตั้งค่า ${alertsState.data.channels[name].label} แล้ว`);
+  }
 });
 
 document.addEventListener('click', async (e) => {
@@ -1607,6 +1766,7 @@ async function boot() {
   await refreshAll();
   await loadNotifs();
   await loadCollector().catch(() => {});
+  loadAlerts().catch(() => {});
   loadScans().catch(() => {});
   loadExploit().catch(() => {});
   loadKevStatus();

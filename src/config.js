@@ -37,13 +37,16 @@ const DEFAULTS = {
     autoBlockMinutes: 60,
   },
   honeypot: { enabled: true, extraPaths: [] },
+  // แต่ละช่องทางตั้ง minSeverity ของตัวเองได้ ('' = ใช้ alerts.minSeverity) · ตั้งค่าได้จากแดชบอร์ด
   alerts: {
     minSeverity: 'high',
     cooldownSec: 300,
-    discord: { webhookUrl: '' },
-    telegram: { botToken: '', chatId: '' },
-    line: { channelAccessToken: '', to: '' },
-    webhook: { url: '' },
+    // อีเมลผ่าน Microsoft Graph: app registration ใน Entra ID ที่มีสิทธิ์ Mail.Send (Application) + admin consent
+    office365: { tenantId: '', clientId: '', clientSecret: '', from: '', to: [], minSeverity: '' },
+    discord: { webhookUrl: '', minSeverity: '' },
+    telegram: { botToken: '', chatId: '', minSeverity: '' },
+    line: { channelAccessToken: '', to: '', minSeverity: '' },
+    webhook: { url: '', minSeverity: '' },
   },
   logWatch: { files: [] },
   storage: { dbPath: 'data/sentinel.db', retentionDays: 30 },

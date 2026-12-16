@@ -18,6 +18,12 @@
 
   ถ้า server มีหลายเว็บใน IIS ให้ระบุ -Site "<ชื่อเว็บใน IIS>" หรือ -LogDir "C:\inetpub\logs\LogFiles\W3SVC2"
 
+  เฝ้าไฟล์บนเว็บ (FIM): หาโฟลเดอร์เว็บจาก IIS ให้เอง หรือระบุ -WebRoot "D:\sites\myweb" (หลายโฟลเดอร์คั่นด้วย ,)
+    แจ้งเมื่อมีไฟล์สคริปต์ใหม่/ถูกแก้ (.aspx .ashx .asmx .php ...) หรือ web.config / DLL ใน bin ถูกแก้ — จับ web shell
+    deploy ที่เปลี่ยนไฟล์พร้อมกันจำนวนมากจะรวมเป็นรายการเดียว · ปิดได้ด้วย -NoFim
+  Windows Event Log: ล็อกอินผิด, สร้าง user, เพิ่ม admin, service/task ใหม่, ล้าง log, PowerShell น่าสงสัย, Defender
+    ส่งเฉพาะ event สำคัญ ไม่ส่งทั้ง log · ปิดได้ด้วย -NoEventLog
+
   วางไฟล์นี้ไว้ใน repo ของเว็บได้ (เช่น tools\sentinel-agent\) แต่ห้ามวางใน public\
   -Install จะคัดลอกตัวเองไปไว้ที่ C:\ProgramData\SentinelAgent\ แล้วเก็บ config/API key ไว้ที่นั่น
   (นอกโฟลเดอร์เว็บ, ไม่เข้า Git, การ deploy ทับโฟลเดอร์เว็บไม่กระทบ agent)
@@ -30,6 +36,9 @@ param(
   [string]$LogDir,
   [string]$Site,
   [string]$Name,
+  [string[]]$WebRoot,
+  [switch]$NoFim,
+  [switch]$NoEventLog,
   [int]$IntervalSec = 5,
   [switch]$FromStart,
   [switch]$Install,
@@ -38,7 +47,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '1.1.0'
+$AgentVersion = '1.2.0'
 $TaskName = 'SentinelAgent'
 $ScriptPath = $MyInvocation.MyCommand.Path
 # ที่เก็บ config / state / log ของ agent — อยู่นอกโฟลเดอร์เว็บเสมอ
@@ -46,6 +55,7 @@ $DataDir = if ($env:SENTINEL_AGENT_HOME) { $env:SENTINEL_AGENT_HOME } else { Joi
 $InstalledScript = Join-Path $DataDir 'sentinel-agent.ps1'
 $ConfigFile = Join-Path $DataDir 'sentinel-agent.config.json'
 $StateFile = Join-Path $DataDir 'sentinel-agent.state.json'
+$FimFile = Join-Path $DataDir 'sentinel-agent.fim.json'
 $AgentLog = Join-Path $DataDir 'sentinel-agent.log'
 if (-not (Test-Path $DataDir)) { New-Item -ItemType Directory -Path $DataDir -Force | Out-Null }
 $MaxBatchLines = 500
@@ -89,6 +99,11 @@ if (-not $LogDir) { $LogDir = $saved['LogDir'] }
 if (-not $Site) { $Site = $saved['Site'] }
 if (-not $Name) { $Name = $saved['Name'] }
 if (-not $Name) { $Name = $env:COMPUTERNAME }
+if (-not $WebRoot -and $saved['WebRoot']) { $WebRoot = @($saved['WebRoot']) }
+if (-not $PSBoundParameters.ContainsKey('NoFim')) { $NoFim = [bool]$saved['NoFim'] }
+if (-not $PSBoundParameters.ContainsKey('NoEventLog')) { $NoEventLog = [bool]$saved['NoEventLog'] }
+# รับ -WebRoot "a,b" จาก command line ของ scheduled task ได้ด้วย
+if ($WebRoot) { $WebRoot = @($WebRoot | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
 
 if (-not $Collector -or -not $ApiKey) {
   Write-Host 'Missing -Collector and/or -ApiKey. Copy the command from the Sentinel dashboard ("Connect a server").' -ForegroundColor Yellow
@@ -135,6 +150,29 @@ function Resolve-IisLogDir {
   throw "No IIS log folder found under $root. Use -LogDir."
 }
 
+# ---------- find the web folders (for FIM) ----------
+# คืนค่า @(@{ Path = 'C:\inetpub\wwwroot'; Url = '/' }, ...) — รวม application ย่อยใน IIS ด้วย
+function Resolve-WebRoots {
+  if ($NoFim) { return @() }
+  if ($WebRoot) {
+    return @($WebRoot | Where-Object { Test-Path $_ } | ForEach-Object { @{ Path = (Resolve-Path $_).Path; Url = '/' } })
+  }
+  $roots = @()
+  try {
+    Import-Module WebAdministration -ErrorAction Stop
+    $sites = @(Get-Website)
+    if ($Site) { $sites = @($sites | Where-Object { $_.Name -eq $Site }) }
+    if ($sites.Count -eq 1) {
+      $s = $sites[0]
+      $roots += @{ Path = (Expand-LogPath $s.physicalPath); Url = '/' }
+      foreach ($app in @(Get-WebApplication -Site $s.Name -ErrorAction SilentlyContinue)) {
+        $roots += @{ Path = (Expand-LogPath $app.PhysicalPath); Url = $app.path }
+      }
+    }
+  } catch { }
+  return @($roots | Where-Object { $_.Path -and (Test-Path $_.Path) })
+}
+
 # ---------- HTTP ----------
 function Send-Json([string]$Path, $Body) {
   $json = $Body | ConvertTo-Json -Depth 5 -Compress
@@ -163,7 +201,12 @@ if ($Install) {
   if ([IO.Path]::GetFullPath($ScriptPath) -ne [IO.Path]::GetFullPath($InstalledScript)) {
     Copy-Item -Path $ScriptPath -Destination $InstalledScript -Force
   }
-  @{ Collector = $Collector; ApiKey = $ApiKey; LogDir = $dir; Site = $Site; Name = $Name } | ConvertTo-Json | Set-Content -Path $ConfigFile -Encoding UTF8
+  @{ Collector = $Collector; ApiKey = $ApiKey; LogDir = $dir; Site = $Site; Name = $Name; WebRoot = @($WebRoot); NoFim = [bool]$NoFim; NoEventLog = [bool]$NoEventLog } | ConvertTo-Json | Set-Content -Path $ConfigFile -Encoding UTF8
+  $roots = @(Resolve-WebRoots)
+  if ($NoFim) { Write-Host 'File monitoring (FIM): off (-NoFim)' }
+  elseif ($roots.Count) { Write-Host ("File monitoring (FIM): " + (($roots | ForEach-Object { $_.Path }) -join ', ')) }
+  else { Write-Host 'File monitoring (FIM): web folder not found - add -WebRoot "<folder>" to enable it' -ForegroundColor Yellow }
+  Write-Host ("Windows Event Log: " + $(if ($NoEventLog) { 'off (-NoEventLog)' } else { 'on' }))
   # จำกัดสิทธิ์ทั้งโฟลเดอร์ (มี API key) ให้เฉพาะ Administrators และ SYSTEM
   try { & icacls $DataDir /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' /T | Out-Null } catch { }
 
@@ -185,9 +228,18 @@ if ($Test) {
   try {
     $r = Send-Json '/api/agent/heartbeat' @{ agent = $AgentInfo; status = @{ logDir = $dir; file = ''; backlogBytes = 0 } }
     Write-Host "OK - Sentinel answered (agent name: $($r.name)). Log folder: $dir" -ForegroundColor Green
+    $roots = @(Resolve-WebRoots)
+    if ($NoFim) { Write-Host 'File monitoring (FIM): off (-NoFim)' }
+    elseif ($roots.Count) { Write-Host ("File monitoring (FIM): " + (($roots | ForEach-Object { '{0} -> {1}' -f $_.Path, $_.Url }) -join ', ')) }
+    else { Write-Host 'File monitoring (FIM): web folder not found - add -WebRoot "<folder>" to enable it' -ForegroundColor Yellow }
   } catch {
-    Write-Host "FAILED - cannot reach $Collector : $($_.Exception.Message)" -ForegroundColor Red
-    Write-Host 'Check: is the Sentinel app open, is "Receive data from servers" on, and does Windows Firewall on that PC allow port 9100?'
+    if ($_.Exception.Message -match '\(401\)') {
+      Write-Host "FAILED - Sentinel at $Collector answered, but the API key was rejected." -ForegroundColor Red
+      Write-Host 'Copy the command again from the Sentinel dashboard ("Connect a server") - the key may have changed.'
+    } else {
+      Write-Host "FAILED - cannot reach $Collector : $($_.Exception.Message)" -ForegroundColor Red
+      Write-Host 'Check: is the Sentinel app open, is "Receive data from servers" on, and does Windows Firewall on that PC allow the port?'
+    }
     exit 1
   }
   return
@@ -200,11 +252,12 @@ if (-not $mutex.WaitOne(0)) { Write-Host 'Another Sentinel Agent is already runn
 $dir = Resolve-IisLogDir
 Write-AgentLog "Sentinel Agent $AgentVersion started. name=$Name collector=$Collector logDir=$dir"
 
-$state = @{ file = $null; offset = [int64]0; fields = $null }
+$state = @{ file = $null; offset = [int64]0; fields = $null; evt = $null }
 if (Test-Path $StateFile) {
   try {
     $s = Get-Content $StateFile -Raw | ConvertFrom-Json
     $state.file = $s.file; $state.offset = [int64]$s.offset; $state.fields = $s.fields
+    if ($s.evt) { $state.evt = @{}; foreach ($p in $s.evt.PSObject.Properties) { $state.evt[$p.Name] = [int64]$p.Value } }
   } catch { }
 }
 function Save-State { $state | ConvertTo-Json | Set-Content -Path $StateFile -Encoding UTF8 }
@@ -257,6 +310,324 @@ function Read-NewLines([string]$path, [int64]$offset) {
   } finally { $fs.Dispose() }
 }
 
+# ======================================================================
+#  FIM: เฝ้าไฟล์ในโฟลเดอร์เว็บ
+# ======================================================================
+$WebScriptExt = @('.aspx', '.ashx', '.asmx', '.asax', '.ascx', '.asp', '.asa', '.cer', '.cshtml', '.vbhtml', '.svc', '.soap', '.rem', '.php', '.phtml', '.jsp', '.jspx')
+$OsScriptExt = @('.exe', '.ps1', '.bat', '.cmd', '.vbs', '.hta', '.scr')
+$ConfigExt = @('.config', '.dll')
+$FimExt = $WebScriptExt + $OsScriptExt + $ConfigExt
+$FimSkipDirs = @('node_modules', '.git', '.svn', '.next', '.vs')
+$UploadDirRe = '(?i)[\\/](uploads?|upload_?files|userfiles|files|images?|img|media|temp|tmp|attachments?|documents|aspnet_client)[\\/]'
+$BulkThreshold = 20        # เปลี่ยนพร้อมกันเกินนี้ในรอบเดียว = deploy
+$FimMaxFiles = 50000
+$FimEverySec = 60
+# รูปแบบที่พบบ่อยใน web shell (ASP.NET / ASP / PHP / JSP)
+$ShellPatterns = @(
+  @{ n = 'eval(Request ...)'; re = '(?i)eval\s*\(\s*Request' },
+  @{ n = 'JScript eval "unsafe"'; re = '(?i)eval\s*\([^)]{0,200}["'']unsafe["'']' },
+  @{ n = 'Assembly.Load(...)'; re = '(?i)Assembly\s*\.\s*Load\s*\(\s*(Convert\s*\.\s*FromBase64String|Request|[a-z_]\w*\s*\.\s*TransformFinalBlock)' },
+  @{ n = 'Request.BinaryRead + Assembly'; re = '(?is)Request\s*\.\s*BinaryRead.{0,2000}Assembly' },
+  @{ n = 'Process.Start + Request'; re = '(?is)(ProcessStartInfo|Process\s*\.\s*Start).{0,3000}Request\s*[\.\[]|Request\s*[\.\[].{0,3000}(ProcessStartInfo|Process\s*\.\s*Start)' },
+  @{ n = 'cmd.exe /c'; re = '(?i)cmd(\.exe)?["'']?\s*,?\s*["'']?\s*/c\b' },
+  @{ n = 'WScript.Shell'; re = '(?i)WScript\.Shell' },
+  @{ n = 'PHP eval/system($_POST...)'; re = '(?i)\b(eval|assert|system|passthru|shell_exec|exec|popen)\s*\(\s*(base64_decode\s*\(\s*)?\$_(POST|GET|REQUEST|COOKIE|SERVER)' },
+  @{ n = 'JSP Runtime.exec'; re = '(?i)Runtime\s*\.\s*getRuntime\s*\(\s*\)\s*\.\s*exec' }
+)
+
+function Get-FimSnapshot($roots) {
+  $snap = @{}
+  $count = 0
+  foreach ($root in $roots) {
+    $stack = New-Object System.Collections.Generic.Stack[string]
+    $stack.Push($root.Path)
+    while ($stack.Count -gt 0) {
+      $d = $stack.Pop()
+      try {
+        foreach ($f in [IO.Directory]::EnumerateFiles($d)) {
+          $ext = [IO.Path]::GetExtension($f).ToLowerInvariant()
+          if ($FimExt -notcontains $ext) { continue }
+          $fi = New-Object IO.FileInfo($f)
+          $snap[$f] = @{ s = $fi.Length; t = $fi.LastWriteTimeUtc.Ticks; root = $root.Path; url = $root.Url }
+          $count++
+          if ($count -ge $FimMaxFiles) { Write-AgentLog "FIM: more than $FimMaxFiles files - watching the first $FimMaxFiles only" 'WARN'; return $snap }
+        }
+        foreach ($sub in [IO.Directory]::EnumerateDirectories($d)) {
+          $di = New-Object IO.DirectoryInfo($sub)
+          if ($di.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }   # ไม่ตาม junction/symlink (กันวนซ้ำ)
+          if ($FimSkipDirs -contains $di.Name.ToLowerInvariant()) { continue }
+          $stack.Push($sub)
+        }
+      } catch { }   # โฟลเดอร์ที่ไม่มีสิทธิ์อ่าน
+    }
+  }
+  return $snap
+}
+
+function Read-FimBaseline {
+  if (-not (Test-Path $FimFile)) { return $null }
+  try {
+    $obj = Get-Content $FimFile -Raw | ConvertFrom-Json
+    $h = @{}
+    foreach ($p in $obj.PSObject.Properties) { $h[$p.Name] = @{ s = [int64]$p.Value.s; t = [int64]$p.Value.t; h = [string]$p.Value.h } }
+    return $h
+  } catch { return $null }
+}
+
+function Save-FimBaseline($snap) {
+  $out = @{}
+  foreach ($k in $snap.Keys) { $out[$k] = @{ s = $snap[$k].s; t = $snap[$k].t; h = $snap[$k].h } }
+  $out | ConvertTo-Json -Compress | Set-Content -Path $FimFile -Encoding UTF8
+}
+
+function Get-FileSha256([string]$path) {
+  try { return (Get-FileHash -LiteralPath $path -Algorithm SHA256 -ErrorAction Stop).Hash } catch { return '' }
+}
+
+function Find-ShellPatterns([string]$path) {
+  try {
+    $fs = Open-Shared $path
+    try {
+      $len = [int][Math]::Min($fs.Length, 524288)
+      $buf = New-Object byte[] $len
+      $null = $fs.Read($buf, 0, $len)
+    } finally { $fs.Dispose() }
+    $text = [Text.Encoding]::UTF8.GetString($buf)
+    $hits = @()
+    foreach ($p in $ShellPatterns) {
+      $m = [regex]::Match($text, $p.re)
+      if ($m.Success) {
+        $snip = $m.Value -replace '\s+', ' '
+        if ($snip.Length -gt 160) { $snip = $snip.Substring(0, 160) + '...' }
+        $hits += ('{0}: {1}' -f $p.n, $snip)
+      }
+    }
+    return ,$hits
+  } catch { return ,@() }
+}
+
+function Get-RelPath($file, $root) {
+  $rel = $file.Substring($root.Length).TrimStart('\', '/')
+  return $rel
+}
+
+function Get-FileUrl($file, $info) {
+  $rel = (Get-RelPath $file $info.root) -replace '\\', '/'
+  $base = ([string]$info.url).TrimEnd('/')
+  return "$base/$rel"
+}
+
+function Get-MsTime([datetime]$d) { return [DateTimeOffset]::new($d.ToUniversalTime()).ToUnixTimeMilliseconds() }
+
+# ตรวจไฟล์หนึ่งไฟล์ที่เพิ่ม/ถูกแก้ -> เหตุการณ์ (หรือ $null ถ้าไม่ต้องแจ้งรายไฟล์)
+function New-FimEvent([string]$file, $info, [string]$change, [bool]$bulk) {
+  $ext = [IO.Path]::GetExtension($file).ToLowerInvariant()
+  $rel = Get-RelPath $file $info.root
+  $isWebScript = $WebScriptExt -contains $ext
+  $isOsScript = $OsScriptExt -contains $ext
+  $inUpload = ('\' + $rel) -match $UploadDirRe   # ตรวจเฉพาะส่วนในโฟลเดอร์เว็บ (ไม่ใช่ path เต็ม เช่น C:\Temp\...)
+  $hits = @()
+  if ($isWebScript -or $isOsScript) { $hits = Find-ShellPatterns $file }
+  if ($bulk -and -not $hits.Count -and -not ($inUpload -and ($isWebScript -or $isOsScript))) { return $null }  # ระหว่าง deploy แจ้งเฉพาะที่น่าสงสัย
+
+  $sizeText = if ($info.s -lt 1KB) { "$($info.s) bytes" } elseif ($info.s -lt 1MB) { '{0:N1} KB' -f ($info.s / 1KB) } else { '{0:N1} MB' -f ($info.s / 1MB) }
+  $verb = if ($change -eq 'added') { 'ไฟล์ใหม่' } else { 'ไฟล์ถูกแก้' }
+  if ($isWebScript -or $isOsScript) {
+    $type = 'webshell_file'
+    if ($hits.Count -or ($inUpload -and $change -eq 'added')) { $sev = 'critical' }
+    elseif ($inUpload -or $change -eq 'added') { $sev = 'high' }
+    else { $sev = 'medium' }
+  } else {
+    $type = 'web_config_change'
+    $sev = 'high'
+  }
+  $lines = @("${verb}: $rel ($sizeText)", "โฟลเดอร์เว็บ: $($info.root)")
+  if ($inUpload) { $lines += 'อยู่ในโฟลเดอร์อัปโหลด/ไฟล์ทั่วไป ซึ่งไม่ควรมีไฟล์ที่รันโค้ดได้' }
+  if ($hits.Count) { $lines += 'พบรูปแบบของ web shell:'; $lines += ($hits | ForEach-Object { "  - $_" }) }
+  $hash = Get-FileSha256 $file
+  return @{
+    type = $type; severity = $sev; ts = (Get-MsTime ([datetime]::new($info.t, [DateTimeKind]::Utc)))
+    rule = "fim-$change"; file = $rel; url = (Get-FileUrl $file $info)
+    message = ($lines -join "`n")
+    details = @{ path = $file; change = $change; size = $info.s; sha256 = $hash; patterns = @($hits) }
+  }
+}
+
+# คืนค่า @{ events = @(...); snap = <ใหม่> } — ยังไม่บันทึก baseline จนกว่าจะส่งสำเร็จ
+function Invoke-FimScan($roots) {
+  $snap = Get-FimSnapshot $roots
+  $base = Read-FimBaseline
+  if ($null -eq $base) {
+    # เก็บ hash ไว้ตั้งแต่แรก -> ไฟล์ที่เวลาเปลี่ยนแต่เนื้อเหมือนเดิม (copy ทับ/touch) จะไม่ถูกแจ้ง
+    foreach ($k in @($snap.Keys)) { if ($snap[$k].s -le 20MB) { $snap[$k].h = Get-FileSha256 $k } }
+    Write-AgentLog ("FIM: baseline created - {0} file(s) in {1}" -f $snap.Count, (($roots | ForEach-Object { $_.Path }) -join ', '))
+    return @{ events = @(); snap = $snap; dirty = $true }
+  }
+  $added = @(); $modified = @(); $deleted = @(); $touched = $false
+  foreach ($k in $snap.Keys) {
+    $b = $base[$k]
+    if ($null -eq $b) { $added += $k; continue }
+    $snap[$k].h = $b.h
+    if ($b.s -ne $snap[$k].s -or $b.t -ne $snap[$k].t) {
+      # เวลาเปลี่ยนแต่เนื้อไฟล์เหมือนเดิม (มี hash เดิมเก็บไว้) -> ไม่นับ
+      if ($b.h) { $h = Get-FileSha256 $k; $snap[$k].h = $h; if ($h -and $h -eq $b.h) { $touched = $true; continue } }
+      $modified += $k
+    }
+  }
+  foreach ($k in $base.Keys) { if (-not $snap.ContainsKey($k)) { $deleted += $k } }
+  $total = $added.Count + $modified.Count + $deleted.Count
+  $events = @()
+  if ($total -eq 0) { return @{ events = $events; snap = $snap; dirty = $touched } }
+
+  $bulk = $total -gt $BulkThreshold
+  $checked = 0
+  foreach ($k in ($added + $modified)) {
+    if ($checked -ge 300) { break }
+    $checked++
+    $change = if ($added -contains $k) { 'added' } else { 'modified' }
+    $ev = New-FimEvent $k $snap[$k] $change $bulk
+    if ($ev) { $events += $ev; $snap[$k].h = $ev.details.sha256 }
+  }
+  foreach ($k in ($added + $modified)) { if (-not $snap[$k].h -and $snap[$k].s -le 20MB) { $snap[$k].h = Get-FileSha256 $k } }
+  $webConfigGone = @($deleted | Where-Object { [IO.Path]::GetFileName($_) -ieq 'web.config' })
+  if ($bulk -or $deleted.Count) {
+    $list = if ($bulk) { $added + $modified + $deleted } else { $deleted }
+    $sample = @($list | Select-Object -First 15 | ForEach-Object {
+      $f = $_; foreach ($r in $roots) { if ($f.StartsWith($r.Path, [StringComparison]::OrdinalIgnoreCase)) { $f = Get-RelPath $f $r.Path; break } }
+      '  ' + $f })
+    $title = if ($bulk) { "deploy/เปลี่ยนไฟล์พร้อมกัน $total ไฟล์" } else { "ลบไฟล์ $($deleted.Count) ไฟล์" }
+    $events += @{
+      type = 'web_file_change'; severity = $(if ($webConfigGone.Count) { 'medium' } else { 'low' }); ts = (Get-MsTime (Get-Date)); rule = $(if ($bulk) { 'fim-deploy' } else { 'fim-deleted' })
+      message = ($(if ($bulk) { "$title (ใหม่ $($added.Count) · แก้ $($modified.Count) · ลบ $($deleted.Count))" } else { $title }) + "`n" + ($sample -join "`n"))
+      details = @{ added = $added.Count; modified = $modified.Count; deleted = $deleted.Count; webConfigDeleted = @($webConfigGone) }
+    }
+  }
+  if ($bulk) { Write-AgentLog "FIM: $total file change(s) - treated as a deploy" }
+  return @{ events = $events; snap = $snap; dirty = $true }
+}
+
+# ======================================================================
+#  Windows Event Log: เฉพาะ event สำคัญด้านความปลอดภัย
+# ======================================================================
+$EvtSources = @(
+  @{ log = 'Security'; ids = @(4625, 4720, 4728, 4732, 4756, 4698, 1102) },
+  @{ log = 'System'; ids = @(7045) },
+  @{ log = 'Microsoft-Windows-PowerShell/Operational'; ids = @(4104); level = 3 },
+  @{ log = 'Microsoft-Windows-Windows Defender/Operational'; ids = @(1116, 5001, 5010, 5012) }
+)
+$EvtEverySec = 30
+$SuspiciousCmdRe = '(?i)powershell|pwsh|cmd(\.exe)?\s+/c|%comspec%|mshta|rundll32|regsvr32|certutil|bitsadmin|https?://|\\temp\\|\\appdata\\|\\users\\public\\|\\programdata\\[^\\]+\.(exe|ps1|bat|vbs)'
+
+function Get-EvtData($e) {
+  $d = @{}
+  try {
+    $x = [xml]$e.ToXml()
+    foreach ($n in @($x.Event.EventData.Data)) { if ($n -and $n.Name) { $d[$n.Name] = [string]$n.'#text' } }
+  } catch { }
+  return $d
+}
+
+function Limit-Text([string]$t, [int]$n) { if (-not $t) { return '' }; if ($t.Length -gt $n) { return $t.Substring(0, $n) + '...' }; return $t }
+
+function Convert-WinEvent($e, $logonFails) {
+  $d = Get-EvtData $e
+  $ts = Get-MsTime $e.TimeCreated
+  $by = if ($d['SubjectUserName']) { "$($d['SubjectDomainName'])\$($d['SubjectUserName'])" } else { '' }
+  switch ($e.Id) {
+    4625 {
+      $ip = $d['IpAddress']; if (-not $ip -or $ip -eq '-') { $ip = '-' }
+      if (-not $logonFails.ContainsKey($ip)) { $logonFails[$ip] = @{ n = 0; users = @{}; types = @{}; ts = $ts } }
+      $logonFails[$ip].n++
+      $logonFails[$ip].users[[string]$d['TargetUserName']] = 1
+      $logonFails[$ip].types[[string]$d['LogonType']] = 1
+      return $null
+    }
+    4720 { return @{ type = 'win_user_created'; severity = 'high'; ts = $ts; rule = 'evt-4720'; message = "สร้างบัญชีใหม่: $($d['TargetDomainName'])\$($d['TargetUserName']) โดย $by"; details = @{ eventId = 4720 } } }
+    { $_ -in 4728, 4732, 4756 } {
+      $isAdmin = $d['TargetSid'] -eq 'S-1-5-32-544' -or $d['TargetUserName'] -match '(?i)admin'
+      if (-not $isAdmin) { return $null }
+      $member = if ($d['MemberName'] -and $d['MemberName'] -ne '-') { $d['MemberName'] } else { $d['MemberSid'] }
+      return @{ type = 'win_admin_added'; severity = 'critical'; ts = $ts; rule = "evt-$($e.Id)"; message = "เพิ่ม $member เข้ากลุ่ม $($d['TargetUserName']) โดย $by"; details = @{ eventId = $e.Id } }
+    }
+    4698 {
+      $cmd = ''
+      try { $tx = [xml]$d['TaskContent']; $cmd = (@($tx.Task.Actions.Exec) | ForEach-Object { "$($_.Command) $($_.Arguments)" }) -join ' ; ' } catch { }
+      $sev = if ($cmd -match $SuspiciousCmdRe) { 'high' } else { 'medium' }
+      return @{ type = 'win_task_created'; severity = $sev; ts = $ts; rule = 'evt-4698'; message = "Scheduled task ใหม่: $($d['TaskName']) โดย $by`nคำสั่ง: $(Limit-Text $cmd 500)"; details = @{ eventId = 4698 } }
+    }
+    1102 { return @{ type = 'win_log_cleared'; severity = 'critical'; ts = $ts; rule = 'evt-1102'; message = "Security log ถูกล้าง โดย $($e.Properties[2].Value)\$($e.Properties[1].Value)"; details = @{ eventId = 1102 } } }
+    7045 {
+      $img = [string]$d['ImagePath']
+      $sev = if ($img -match $SuspiciousCmdRe) { 'critical' } else { 'high' }
+      return @{ type = 'win_service_installed'; severity = $sev; ts = $ts; rule = 'evt-7045'; message = "Service ใหม่: $($d['ServiceName']) (รันด้วย $($d['AccountName']))`nคำสั่ง: $(Limit-Text $img 500)"; details = @{ eventId = 7045; startType = $d['StartType'] } }
+    }
+    4104 {
+      if ($d['MessageNumber'] -and [int]$d['MessageNumber'] -gt 1) { return $null }   # สคริปต์ยาวถูกแบ่งหลาย event — เอาเฉพาะส่วนแรก
+      return @{ type = 'win_ps_suspicious'; severity = 'high'; ts = $ts; rule = 'evt-4104'; message = "PowerShell ที่ Windows ระบุว่าน่าสงสัย$(if ($d['Path']) { " ($($d['Path']))" })`n$(Limit-Text $d['ScriptBlockText'] 1500)"; details = @{ eventId = 4104; user = [string]$e.UserId } }
+    }
+    1116 { return @{ type = 'win_malware'; severity = 'critical'; ts = $ts; rule = 'evt-1116'; message = "Defender พบ: $($d['Threat Name'])`nไฟล์: $(Limit-Text $d['Path'] 500)"; details = @{ eventId = 1116; severity = $d['Severity Name']; user = $d['Detection User'] } } }
+    { $_ -in 5001, 5010, 5012 } { return @{ type = 'win_defender_off'; severity = 'critical'; ts = $ts; rule = "evt-$($e.Id)"; message = "Microsoft Defender: $(Limit-Text ($e.Message -split "`n")[0] 300)"; details = @{ eventId = $e.Id } } }
+  }
+  return $null
+}
+
+$evtWarned = @{}
+# คืนค่า @{ events; last } — last = RecordId ล่าสุดของแต่ละ log (บันทึกหลังส่งสำเร็จ)
+function Invoke-EventScan($last) {
+  $events = @(); $newLast = @{}; $logonFails = @{}
+  foreach ($src in $EvtSources) {
+    $log = $src.log
+    $prev = if ($last -and $last.ContainsKey($log)) { [int64]$last[$log] } else { -1 }
+    try {
+      if ($prev -lt 0) {
+        # ครั้งแรก: เริ่มจากตอนนี้ ไม่ส่งย้อนหลังทั้ง log
+        $top = Get-WinEvent -LogName $log -MaxEvents 1 -ErrorAction Stop
+        $newLast[$log] = if ($top) { [int64]$top.RecordId } else { [int64]0 }
+        continue
+      }
+      $filter = @{ LogName = $log; Id = $src.ids; StartTime = (Get-Date).AddHours(-24) }
+      if ($src.level) { $filter.Level = $src.level }
+      $found = @(Get-WinEvent -FilterHashtable $filter -ErrorAction SilentlyContinue | Where-Object { $_.RecordId -gt $prev } | Sort-Object RecordId | Select-Object -First 1000)
+      $newLast[$log] = $prev
+      foreach ($e in $found) {
+        $ev = Convert-WinEvent $e $logonFails
+        if ($ev) { $events += $ev }
+        $newLast[$log] = [int64]$e.RecordId
+      }
+    } catch {
+      $newLast[$log] = $prev
+      if ($_.FullyQualifiedErrorId -like 'NoMatchingEventsFound*') { if ($prev -lt 0) { $newLast[$log] = [int64]0 }; continue }   # log ว่าง
+      if (-not $evtWarned[$log]) { Write-AgentLog "Event log '$log' not readable: $($_.Exception.Message)" 'WARN'; $evtWarned[$log] = $true }
+    }
+  }
+  foreach ($ip in $logonFails.Keys) {
+    $f = $logonFails[$ip]
+    $sev = if ($f.n -ge 20) { 'high' } elseif ($f.n -ge 5) { 'medium' } else { 'low' }
+    $users = @($f.users.Keys | Select-Object -First 10) -join ', '
+    $events += @{ type = 'win_logon_fail'; severity = $sev; ts = $f.ts; ip = $ip; rule = 'evt-4625'
+      message = "ล็อกอิน Windows ผิด $($f.n) ครั้ง จาก $ip`nบัญชี: $users`nLogon type: $(@($f.types.Keys) -join ', ') (3 = เครือข่าย/SMB, 10 = RDP)"; details = @{ eventId = 4625; count = $f.n } }
+  }
+  return @{ events = $events; last = $newLast }
+}
+
+function Send-AgentEvents($events, $roots) {
+  for ($i = 0; $i -lt $events.Count; $i += 200) {
+    $batch = $events[$i..([Math]::Min($i + 199, $events.Count - 1))]
+    $null = Send-Json '/api/agent/events' @{ agent = $AgentInfo; events = @($batch); status = @{ logDir = $dir; file = $state.file; backlogBytes = 0 } }
+  }
+}
+
+$webRoots = @(Resolve-WebRoots)
+if ($NoFim) { Write-AgentLog 'FIM: off' }
+elseif ($webRoots.Count) { Write-AgentLog ("FIM: watching " + (($webRoots | ForEach-Object { '{0} ({1})' -f $_.Path, $_.Url }) -join ', ')) }
+else { Write-AgentLog 'FIM: web folder not found - use -WebRoot to enable file monitoring' 'WARN' }
+Write-AgentLog ("Windows Event Log: " + $(if ($NoEventLog) { 'off' } else { 'on' }))
+$lastFim = [DateTime]::MinValue
+$lastEvt = [DateTime]::MinValue
+# แจ้งสถานะให้แดชบอร์ดแสดง
+$AgentInfo.fim = if ($NoFim) { 'off' } elseif ($webRoots.Count) { ($webRoots | ForEach-Object { $_.Path }) -join ', ' } else { 'not-found' }
+$AgentInfo.eventLog = -not $NoEventLog
+
 $lastBeat = [DateTime]::MinValue
 $backoff = 0
 
@@ -293,7 +664,6 @@ while ($true) {
       # เลื่อน offset หลังส่งสำเร็จเท่านั้น -> ถ้าเครื่องปลายทางปิดอยู่ จะส่งย้อนหลังให้เมื่อกลับมาออนไลน์
       if ($chunk.offset -ne $state.offset) { $state.offset = $chunk.offset; Save-State }  # เขียนไฟล์เฉพาะตอนมีข้อมูลใหม่
       if ($sent -gt 0) { Write-AgentLog "Sent $sent line(s)" }
-      $backoff = 0
 
       # ไฟล์ปัจจุบันอ่านหมดแล้ว และมีไฟล์ของวันถัดไป -> ย้ายไปไฟล์นั้น (ทีละวัน)
       $next = if ($chunk.backlog -eq 0 -and $chunk.lines.Count -eq 0) { Get-NextLog $state.file } else { $null }
@@ -304,10 +674,28 @@ while ($true) {
       }
     }
 
+    # ---- Windows Event Log ----
+    if (-not $NoEventLog -and ((Get-Date) - $lastEvt).TotalSeconds -ge $EvtEverySec) {
+      $r = Invoke-EventScan $state.evt
+      if ($r.events.Count) { Send-AgentEvents $r.events; Write-AgentLog "Sent $($r.events.Count) Windows event(s)" }
+      $state.evt = $r.last; Save-State      # เลื่อนตำแหน่งหลังส่งสำเร็จเท่านั้น
+      $lastEvt = Get-Date
+    }
+
+    # ---- FIM ----
+    if ($webRoots.Count -and ((Get-Date) - $lastFim).TotalSeconds -ge $FimEverySec) {
+      $r = Invoke-FimScan $webRoots
+      if ($r.events.Count) { Send-AgentEvents $r.events; Write-AgentLog "Sent $($r.events.Count) file event(s)" }
+      if ($r.dirty) { Save-FimBaseline $r.snap }   # บันทึก baseline หลังส่งสำเร็จเท่านั้น
+      $AgentInfo.fimFiles = $r.snap.Count
+      $lastFim = Get-Date
+    }
+
     if (((Get-Date) - $lastBeat).TotalSeconds -ge 60) {
       $null = Send-Json '/api/agent/heartbeat' @{ agent = $AgentInfo; status = @{ logDir = $dir; file = $state.file; backlogBytes = 0 } }
       $lastBeat = Get-Date
     }
+    $backoff = 0   # รีเซ็ตเมื่อทุกขั้นในรอบนี้สำเร็จ (ถ้าส่งไม่ได้ จะรอนานขึ้นเรื่อย ๆ 5 → 10 → … → 120 วินาที)
   } catch {
     $backoff = [Math]::Min([Math]::Max($backoff * 2, 5), 120)
     Write-AgentLog ("{0} - retry in {1}s" -f $_.Exception.Message, $backoff) 'WARN'

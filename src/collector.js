@@ -8,6 +8,7 @@ import { bus } from './bus.js';
 import { ingestLines } from './logwatch.js';
 import { touchAgent } from './agents.js';
 import { ingestOne } from './dashboard.js';
+import { ingestAgentEvents } from './hostwatch.js';
 
 let server = null;
 let lastError = '';
@@ -69,6 +70,13 @@ async function route(req, res) {
     const parsed = ingestLines(lines, { format: body.format === 'combined' ? 'combined' : 'w3c', fields: body.fields, source: `agent:${name}` });
     touchAgent(body.agent, ip, { lines: parsed, status: body.status });
     return json(res, 200, { ok: true, received: lines.length, parsed });
+  }
+
+  // เหตุการณ์ระดับเครื่อง: ไฟล์บนเว็บเปลี่ยน (FIM) และ Windows Event Log
+  if (url.pathname === '/api/agent/events') {
+    const items = Array.isArray(body.events) ? body.events.slice(0, 500) : [];
+    const a = touchAgent(body.agent, ip, { status: body.status });
+    return json(res, 200, { ok: true, results: ingestAgentEvents(items, a.name) });
   }
 
   // แอปบน server ส่งเหตุการณ์ตรงมาได้ด้วย (รูปแบบเดียวกับ /api/ingest ของแดชบอร์ด)

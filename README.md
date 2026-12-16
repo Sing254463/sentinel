@@ -6,7 +6,8 @@
 2. **วางกับดัก** — URL ล่อ (`/.env`, `/wp-admin`, `/phpmyadmin` …) และ **คีย์ล่อ (canary token)** ถ้าผู้บุกรุกขโมยคีย์ปลอมไปลองใช้ ระบบจะจับได้ทันที
 3. **ป้องกัน** — บล็อกคำขออันตราย และบล็อก IP อัตโนมัติเมื่อคะแนนความเสี่ยงถึงเกณฑ์
 4. **เก็บประวัติ** — บันทึกทุกเหตุการณ์ลง SQLite พร้อมหลักฐาน (ปิดบังรหัสผ่าน/โทเคนให้อัตโนมัติ)
-5. **แจ้งเตือน** — Discord, Telegram, LINE Messaging API หรือ webhook ของคุณเอง
+5. **แจ้งเตือน** — อีเมล Office 365, Discord, Telegram, LINE Messaging API หรือ webhook ของคุณเอง · ตั้งค่าได้บนแดชบอร์ด และแยกระดับความรุนแรงต่อช่องทางได้
+8. **รู้ว่าถูกเจาะสำเร็จหรือยัง** — agent เฝ้าไฟล์ในโฟลเดอร์เว็บ (จับ web shell / web.config ถูกแก้) อ่าน Windows Event Log ที่สำคัญ แล้ว**เชื่อมเหตุการณ์**กับการโจมตีเว็บ · ทุกเหตุการณ์ติดรหัส **MITRE ATT&CK**
 6. **แดชบอร์ดเว็บแบบสด** — กราฟไทม์ไลน์, ประเภทการโจมตี, IP อันตราย, ประวัติพร้อมตัวกรอง, **วิธีป้องกันของการโจมตีแต่ละแบบ (ภาษาไทย)**, จัดการบล็อก, ส่งออก CSV
 7. **ตามข่าวช่องโหว่ + อัปเดตตัวตรวจจับเอง** — ดึง CVE ใหม่จาก NVD / CISA KEV / GitHub Advisories / ข่าวความปลอดภัย แล้ว **ดึงลายเซ็นของ CVE ที่ถูกโจมตีจริงมาเพิ่มเข้าตัวตรวจจับอัตโนมัติ** โดยไม่ต้องอัปเดตโปรแกรม
 
@@ -105,17 +106,31 @@ npm run dist         # สร้างไอคอน แล้ว build ด้�
 
 ## ตั้งค่าการแจ้งเตือน
 
-ใส่ช่องทางที่ต้องการใน `config.json` → `alerts` แล้วกดปุ่ม **"ทดสอบการแจ้งเตือน"** ในแดชบอร์ด
+ตั้งค่าได้ที่การ์ด **"ตั้งค่าการแจ้งเตือน"** บนแดชบอร์ด (บันทึกลง `config.json` → `alerts` ให้เอง ไม่ต้องรีสตาร์ต) · แต่ละช่องทางมีปุ่ม **บันทึกและทดสอบ**
 
 | ช่องทาง | ต้องใส่ |
 |---|---|
+| Office 365 (อีเมล) | `tenantId`, `clientId`, `clientSecret`, `from` (กล่องจดหมายผู้ส่ง), `to` (ผู้รับ) — ดูวิธีตั้งค่าด้านล่าง |
 | Discord | `discord.webhookUrl` — Server Settings → Integrations → Webhooks |
 | Telegram | `telegram.botToken` (จาก @BotFather) + `telegram.chatId` |
 | LINE | `line.channelAccessToken` + `line.to` (userId/groupId) จาก LINE Messaging API — LINE Notify ปิดบริการแล้ว |
-| Webhook | `webhook.url` — ส่ง JSON ของเหตุการณ์ไปให้ระบบของคุณเอง |
+| Webhook | `webhook.url` — ส่ง JSON ของเหตุการณ์ (มีรหัส MITRE ใน `event.mitre`) ไปให้ระบบของคุณเอง |
 
-- `minSeverity` ระดับต่ำสุดที่จะแจ้ง (ค่าเริ่มต้น `high`)
-- `cooldownSec` ไม่แจ้งซ้ำสำหรับ IP + ประเภทเดิมภายในเวลานี้ (กันแจ้งเตือนรัว)
+- `minSeverity` ระดับต่ำสุดที่จะแจ้ง (ค่าเริ่มต้น `high`) · **แต่ละช่องทางตั้ง `minSeverity` ของตัวเองได้** เช่น Discord ทีมรับตั้งแต่ระดับกลาง อีเมลหัวหน้ารับเฉพาะวิกฤต (`""` = ตามค่ารวม)
+- `cooldownSec` ไม่แจ้งซ้ำสำหรับ IP + ประเภทเดิมภายในเวลานี้ (กันแจ้งเตือนรัว) — ถ้าเหตุการณ์ใหม่ระดับสูงกว่าเดิม จะแจ้งทันทีเสมอ
+- ค่าลับ (secret / token / webhook URL) ไม่ถูกส่งกลับไปแสดงบนหน้าเว็บ — เว้นช่องว่างไว้ = ใช้ค่าเดิม
+
+### อีเมลผ่าน Office 365 (Microsoft Graph)
+
+Sentinel ส่งอีเมลผ่าน **Microsoft Graph** ไม่ใช้ SMTP (Exchange Online เลิกรองรับ SMTP AUTH ด้วยรหัสผ่านแล้ว) — admin ของ Microsoft 365 ทำครั้งเดียว:
+
+1. Microsoft Entra admin center → **App registrations** → **New registration** (ตั้งชื่อเช่น *Sentinel Alerts*)
+2. คัดลอก **Directory (tenant) ID** และ **Application (client) ID** จากหน้า Overview
+3. **Certificates & secrets** → New client secret → คัดลอกช่อง **Value** (แสดงครั้งเดียว) · จดวันหมดอายุไว้ด้วย หมดอายุแล้วอีเมลจะหยุดส่ง
+4. **API permissions** → Add → Microsoft Graph → **Application permissions** → **Mail.Send** → **Grant admin consent**
+5. แนะนำ: จำกัดให้แอปส่งได้เฉพาะกล่องจดหมายผู้ส่ง ด้วย **RBAC for Applications** ใน Exchange Online — ค่าเริ่มต้นของ Mail.Send ส่งในนามใครก็ได้ในองค์กร
+
+ถ้าทดสอบแล้วไม่ผ่าน ข้อความผิดพลาดจะบอกสาเหตุเป็นภาษาไทย เช่น Client Secret ผิด/หมดอายุ, ยังไม่ได้ Grant admin consent, ไม่พบกล่องจดหมายผู้ส่ง
 
 ## ตรวจความปลอดภัยเว็บ
 
@@ -219,6 +234,36 @@ Sentinel ดาวน์โหลด [CISA Known Exploited Vulnerabilities](http
 - ต้องมี **PowerShell 5.1** (มีในตัว Windows Server 2016 ขึ้นไป · Server 2012/2012 R2 ติดตั้ง WMF 5.1 เพิ่ม)
 
 ข้อจำกัดเหมือนโหมดอ่าน log: ไม่เห็น POST body, ช้ากว่าเหตุการณ์จริงราว 1 นาที (IIS เขียน log เป็นช่วงๆ), บล็อกไม่ได้
+
+### agent 1.2: เฝ้าไฟล์บนเว็บ + Windows Event Log + เชื่อมเหตุการณ์
+
+นอกจาก log ของ IIS แล้ว agent รุ่น 1.2 ทำอีก 2 อย่าง (เปิดเองเมื่อ `-Install` · ปิดได้ด้วย `-NoFim` / `-NoEventLog`)
+
+**เฝ้าไฟล์ในโฟลเดอร์เว็บ (FIM)** — ตรวจทุก 60 วินาที หาโฟลเดอร์จาก IIS ให้เอง (รวม application ย่อย) หรือระบุ `-WebRoot "D:\sites\myweb"`
+- ดูเฉพาะไฟล์ที่รันโค้ดได้/ตั้งค่าเว็บได้: `.aspx .ashx .asmx .asax .ascx .asp .cshtml .svc .php .jsp …`, `web.config`, DLL ใน `bin`, `.exe .ps1 .bat …` (ไม่ดู `.js/.css/รูป` และข้าม `node_modules`, `.next`, `.git`)
+- ไฟล์สคริปต์ใหม่ → **สูง** · ถ้าเนื้อไฟล์มีรูปแบบ web shell (เช่น `eval(Request…)`, `Assembly.Load(…)`, `Process.Start` + `Request`) หรืออยู่ในโฟลเดอร์อัปโหลด (`uploads`, `images`, `temp`, `aspnet_client` …) → **วิกฤต**
+- `web.config` / DLL ถูกสร้างหรือแก้ → **สูง**
+- **deploy** (ไฟล์เปลี่ยนพร้อมกันเกิน 20 ไฟล์ในรอบเดียว) → รวมเป็นรายการเดียวระดับต่ำ แต่ยังแจ้งรายไฟล์ที่น่าสงสัยจริง
+- เก็บ baseline ไว้ที่ `C:\ProgramData\SentinelAgent\sentinel-agent.fim.json` — ครั้งแรกสร้าง baseline เฉย ๆ ไม่แจ้งเตือน
+
+**Windows Event Log** — ส่งเฉพาะ event สำคัญ เริ่มจากตอนติดตั้ง (ไม่ส่งย้อนหลังทั้ง log)
+
+| Event | ความหมาย | ระดับ |
+|---|---|---|
+| Security 4625 | ล็อกอินผิด (รวมเป็นรายการเดียวต่อ IP ต่อ 30 วินาที) | ต่ำ–สูง ตามจำนวนครั้ง |
+| Security 4720 | สร้าง user ใหม่ | สูง |
+| Security 4728 / 4732 / 4756 | เพิ่มเข้ากลุ่ม Administrators / Admins | วิกฤต |
+| Security 4698 | สร้าง scheduled task | กลาง (สูงถ้าคำสั่งน่าสงสัย) |
+| Security 1102 | ล้าง Security log | วิกฤต |
+| System 7045 | ติดตั้ง service ใหม่ | สูง (วิกฤตถ้ารัน PowerShell/cmd/ไฟล์ใน temp) |
+| PowerShell 4104 (Warning) | สคริปต์ที่ Windows ระบุว่าน่าสงสัย | สูง |
+| Defender 1116 / 5001 / 5010 / 5012 | พบมัลแวร์ / ปิดการป้องกัน | วิกฤต |
+
+**เชื่อมเหตุการณ์ (correlation)** — ที่ Sentinel ฝั่งเครื่องคุณ จะยกเป็น **"น่าจะถูกเจาะสำเร็จ"** (วิกฤต) เมื่อ:
+1. มีการโจมตีเว็บระดับสูงที่ server **ตอบรับ** (ไม่ใช่ 4xx) แล้วภายใน 30 นาทีมีไฟล์ที่น่าสงสัยเกิดขึ้นบนเครื่องเดียวกัน — ถ้าเป็นไฟล์ใหม่ธรรมดา (ไม่มีรูปแบบ web shell) จะเชื่อมเฉพาะกับการโจมตีที่รันโค้ดได้ (command injection, RCE, deserialization …) เพื่อไม่ให้ไฟล์ที่ทีม deploy เองถูกแจ้งผิดทุกครั้งที่มีบอทสแกน
+2. มีคนเรียกไฟล์ที่สงสัยว่าเป็น web shell ผ่านเว็บ (จาก log ของ IIS) — ได้ **IP ของผู้ที่กำลังใช้ web shell** (เฝ้า 7 วันหลังพบไฟล์)
+
+> agent ต้องรันเป็น SYSTEM (ค่าเริ่มต้นของ `-Install`) ถึงจะอ่าน Security log ได้ · ข้อจำกัด: ไม่จับ web shell ที่เป็นไฟล์ `.js` ของ Next.js เพราะแยกจากการ deploy ปกติไม่ได้
 
 ## ติดตั้ง Sentinel บน Windows Server โดยตรง (ทางเลือก)
 
@@ -332,7 +377,9 @@ fetch('http://127.0.0.1:9000/api/ingest', {
 | `src/honeypot.js` | กับดักและคีย์ล่อ |
 | `src/pipeline.js` | บันทึก → แจ้งเตือน → คะแนนความเสี่ยง → บล็อกอัตโนมัติ |
 | `src/defense.js` | คลังความรู้วิธีป้องกัน (ภาษาไทย) |
-| `src/alerts.js` | ส่งแจ้งเตือน Discord/Telegram/LINE/webhook |
+| `src/alerts.js` | ส่งแจ้งเตือน Office 365 (Graph)/Discord/Telegram/LINE/webhook + ตั้งค่าจากแดชบอร์ด |
+| `src/mitre.js` | จับคู่เหตุการณ์กับ MITRE ATT&CK (และ ATLAS สำหรับ prompt injection) |
+| `src/hostwatch.js` | เหตุการณ์ไฟล์/Event Log จาก agent + เชื่อมกับการโจมตีเว็บ (correlation) |
 | `src/kev.js` | รายการ CISA KEV (CVE ที่ถูกโจมตีจริง) |
 | `src/vulnfeed.js` | ข่าวช่องโหว่ใหม่: NVD + CISA KEV + GitHub Advisories + RSS |
 | `src/sigfeed.js` | ดึงลายเซ็นตรวจจับของ CVE ใหม่จาก nuclei-templates มาอัปเดต `detector.js` |
