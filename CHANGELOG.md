@@ -1,10 +1,10 @@
 # บันทึกการเปลี่ยนแปลง (Changelog)
 
-รูปแบบอ้างอิง [Keep a Changelog](https://keepachangelog.com/) · วันที่เป็น ค.ศ.
+รูปแบบอ้างอิง [Keep a Changelog](https://keepachangelog.com/) · วันที่เป็น ค.ศ. · งานที่ยังไม่ทำดูที่ [docs/roadmap.md](docs/roadmap.md)
 
 ---
 
-## [ยังไม่ออกรุ่น]
+## [0.4.0] — 2026-12-17
 
 ### เพิ่ม — แจ้งเตือนทางอีเมล Office 365 และตั้งค่าการแจ้งเตือนบนแดชบอร์ด
 - **อีเมลผ่าน Microsoft Graph** (app registration + สิทธิ์ `Mail.Send`) — ไม่ใช้ SMTP · ข้อความผิดพลาดของ Entra ID/Graph แปลเป็นภาษาไทยพร้อมวิธีแก้
