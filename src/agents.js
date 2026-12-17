@@ -18,13 +18,19 @@ function save() {
   }, 2000);
 }
 
-/** บันทึกว่า agent ติดต่อมา */
-export function touchAgent(agent, remoteIp, { lines = 0, status } = {}) {
-  const name = String(agent?.name || remoteIp || 'unknown').slice(0, 60);
+/**
+ * บันทึกว่า agent ติดต่อมา
+ * customer มาจาก API key (ไม่ใช่จากที่ agent บอกเอง) — ชื่อที่แสดงจึงเป็น "ลูกค้า/ชื่อเครื่อง"
+ * ทำให้เครื่องชื่อซ้ำกันของคนละลูกค้าไม่ปนกัน และลูกค้ารายหนึ่งปลอมเป็นเครื่องของอีกรายไม่ได้
+ */
+export function touchAgent(agent, remoteIp, { lines = 0, status, customer = '' } = {}) {
+  const base = String(agent?.name || remoteIp || 'unknown').replace(/\//g, '-').slice(0, 60);
+  const name = customer ? `${customer}/${base}` : base;
   const now = Date.now();
   const prev = agents.get(name);
   const info = {
     name,
+    customer: customer || '',
     host: String(agent?.host || '').slice(0, 80),
     version: String(agent?.version || '').slice(0, 20),
     // ความสามารถของ agent รุ่น 1.2+ : เฝ้าไฟล์บนเว็บ (FIM) และ Windows Event Log

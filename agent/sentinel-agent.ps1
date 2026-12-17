@@ -4,6 +4,9 @@
   (agent ไม่ตรวจจับเอง ไม่แก้ไขอะไรบน server - อ่าน log อย่างเดียว แล้วส่งบรรทัดใหม่ออกไป)
 
 .DESCRIPTION
+  เชื่อมต่อผ่านอินเทอร์เน็ต: ใช้ -Collector https://... เสมอ (agent เปิด TLS 1.2 ให้เอง)
+  ใบรับรองของ Sentinel ต้องเป็นที่เชื่อถือของ server นี้ (CA สาธารณะ / CA ของบริษัท / import เข้า Trusted Root)
+
   ทดสอบการเชื่อมต่อ:
     powershell -ExecutionPolicy Bypass -File .\sentinel-agent.ps1 -Collector http://<IP เครื่องคุณ>:9100 -ApiKey <KEY> -Test
 
@@ -47,7 +50,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '1.2.0'
+$AgentVersion = '1.3.0'
+# บังคับเปิด TLS 1.2 — PowerShell 5.1 บน Windows Server 2012/2016 ใช้ TLS 1.0 เป็นค่าเริ่มต้น จึงต่อ HTTPS ของ Sentinel (TLS 1.2+) ไม่ได้
+try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
 $TaskName = 'SentinelAgent'
 $ScriptPath = $MyInvocation.MyCommand.Path
 # ที่เก็บ config / state / log ของ agent — อยู่นอกโฟลเดอร์เว็บเสมอ
@@ -110,6 +115,18 @@ if (-not $Collector -or -not $ApiKey) {
   exit 1
 }
 $Collector = $Collector.TrimEnd('/')
+
+# ส่งแบบ HTTP ไปนอกวง LAN = log และ API key ถูกดักอ่านระหว่างทางได้
+function Test-InsecureCollector {
+  if ($Collector -notmatch '^http://([^/:]+)') { return $false }
+  $h = $Matches[1]
+  return -not ($h -match '^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|localhost$)')
+}
+function Write-TransportWarning {
+  if (Test-InsecureCollector) {
+    Write-Host "WARNING: $Collector is plain HTTP over a public network - logs and the API key can be read in transit. Ask for the https:// address of Sentinel." -ForegroundColor Yellow
+  }
+}
 
 # ---------- find the IIS log folder ----------
 function Expand-LogPath([string]$p) { return [Environment]::ExpandEnvironmentVariables($p) }
@@ -191,6 +208,7 @@ if ($Install) {
   try {
     $null = Send-Json '/api/agent/heartbeat' @{ agent = $AgentInfo; status = @{ logDir = $dir; file = ''; backlogBytes = 0 } }
     Write-Host "Connected to Sentinel at $Collector" -ForegroundColor Green
+    Write-TransportWarning
   } catch {
     Write-Host "WARNING: cannot reach $Collector right now ($($_.Exception.Message)). Installing anyway; the agent will keep retrying." -ForegroundColor Yellow
   }
@@ -228,6 +246,7 @@ if ($Test) {
   try {
     $r = Send-Json '/api/agent/heartbeat' @{ agent = $AgentInfo; status = @{ logDir = $dir; file = ''; backlogBytes = 0 } }
     Write-Host "OK - Sentinel answered (agent name: $($r.name)). Log folder: $dir" -ForegroundColor Green
+    if ($Collector -like 'https://*') { Write-Host 'Connection: HTTPS (encrypted)' } else { Write-TransportWarning }
     $roots = @(Resolve-WebRoots)
     if ($NoFim) { Write-Host 'File monitoring (FIM): off (-NoFim)' }
     elseif ($roots.Count) { Write-Host ("File monitoring (FIM): " + (($roots | ForEach-Object { '{0} -> {1}' -f $_.Path, $_.Url }) -join ', ')) }
@@ -236,6 +255,10 @@ if ($Test) {
     if ($_.Exception.Message -match '\(401\)') {
       Write-Host "FAILED - Sentinel at $Collector answered, but the API key was rejected." -ForegroundColor Red
       Write-Host 'Copy the command again from the Sentinel dashboard ("Connect a server") - the key may have changed.'
+    } elseif ($_.Exception.Message -match 'trust relationship|SSL/TLS|certificate|could not establish secure') {
+      Write-Host "FAILED - HTTPS connection to $Collector failed: $($_.Exception.Message)" -ForegroundColor Red
+      Write-Host 'The Sentinel certificate is not trusted by this server. Use a certificate from a public CA (e.g. Let''s Encrypt) or your company CA,'
+      Write-Host 'or import the Sentinel certificate into "Trusted Root Certification Authorities" of the Local Computer on this server. Check the server clock too.'
     } else {
       Write-Host "FAILED - cannot reach $Collector : $($_.Exception.Message)" -ForegroundColor Red
       Write-Host 'Check: is the Sentinel app open, is "Receive data from servers" on, and does Windows Firewall on that PC allow the port?'

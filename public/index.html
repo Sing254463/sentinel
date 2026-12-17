@@ -35,7 +35,36 @@
     </div>
     <button class="icon-btn" id="sound" title="เสียงแจ้งเตือน" aria-pressed="false">🔇</button>
     <button class="icon-btn" id="theme" title="สลับธีม">◐</button>
+    <div class="user-menu" id="user-menu" hidden>
+      <button class="btn small" id="me-btn" aria-expanded="false" aria-controls="me-panel"><span id="me-name"></span> <span class="chip" id="me-role"></span></button>
+      <div class="me-panel" id="me-panel" hidden>
+        <button class="btn small" id="pw-open">เปลี่ยนรหัสผ่าน</button>
+        <button class="btn small" id="logout">ออกจากระบบ</button>
+      </div>
+    </div>
   </header>
+
+  <!-- โหมด server (เวอร์ชัน Web): หน้าเข้าสู่ระบบ / บังคับเปลี่ยนรหัสผ่าน -->
+  <div class="auth" id="auth" hidden>
+    <form class="auth-box" id="login-form" hidden>
+      <div class="auth-brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.6 8 11 4.6-1.4 8-6 8-11V5z"/></svg><b>Sentinel</b></div>
+      <h1>เข้าสู่ระบบ</h1>
+      <label class="af"><span>ชื่อผู้ใช้</span><input name="username" autocomplete="username" required autofocus></label>
+      <label class="af"><span>รหัสผ่าน</span><input name="password" type="password" autocomplete="current-password" required></label>
+      <div class="auth-err" id="login-err" role="alert"></div>
+      <button class="btn primary">เข้าสู่ระบบ</button>
+      <p class="hint" id="login-hint">ลืมรหัสผ่าน? ให้ admin รีเซ็ตให้ หรือบน server รัน <span class="mono">npm run user -- reset &lt;ชื่อผู้ใช้&gt;</span></p>
+    </form>
+    <form class="auth-box" id="pw-form" hidden>
+      <h1 id="pw-title">เปลี่ยนรหัสผ่าน</h1>
+      <p class="hint" id="pw-note"></p>
+      <label class="af"><span>รหัสผ่านปัจจุบัน</span><input name="current" type="password" autocomplete="current-password" required></label>
+      <label class="af"><span>รหัสผ่านใหม่</span><input name="next" type="password" autocomplete="new-password" minlength="10" required><small class="hint">อย่างน้อย 10 ตัวอักษร และไม่มีชื่อผู้ใช้อยู่ในนั้น</small></label>
+      <label class="af"><span>ยืนยันรหัสผ่านใหม่</span><input name="confirm" type="password" autocomplete="new-password" minlength="10" required></label>
+      <div class="auth-err" id="pw-err" role="alert"></div>
+      <div class="af-actions"><button class="btn primary">บันทึกรหัสผ่านใหม่</button><button type="button" class="btn ghost" id="pw-cancel">ยกเลิก</button><button type="button" class="btn ghost" id="pw-logout" hidden>ออกจากระบบ</button></div>
+    </form>
+  </div>
 
   <main>
     <section class="kpis" id="kpis"></section>
@@ -142,6 +171,32 @@
       <div id="alerts-body"><div class="hint">กำลังโหลด…</div></div>
     </section>
 
+    <section class="card" id="users-card" hidden>
+      <header>
+        <h2>ผู้ใช้และสิทธิ์</h2>
+        <span class="hint">บัญชีของทีม IT/Dev แยกคน — สิทธิ์ตามบทบาท ตรวจที่ server ทุกคำขอ</span>
+      </header>
+      <form class="inline-form" id="user-add">
+        <input name="username" placeholder="ชื่อผู้ใช้ เช่น somchai.it" aria-label="ชื่อผู้ใช้" required autocomplete="off">
+        <select name="role" aria-label="บทบาท" id="user-add-role"></select>
+        <button class="btn primary">เพิ่มผู้ใช้</button>
+      </form>
+      <div id="user-secret"></div>
+      <div id="users-body"><div class="hint">กำลังโหลด…</div></div>
+      <details class="role-help"><summary class="hint">แต่ละบทบาททำอะไรได้บ้าง</summary><div id="roles-table"></div></details>
+    </section>
+
+    <section class="card" id="audit-card" hidden>
+      <header>
+        <h2>บันทึกการใช้งาน (audit log)</h2>
+        <span class="hint">ใครทำอะไร เมื่อไร — login, บล็อก/ปลดบล็อก, แก้ตั้งค่า, ยิงทดสอบ, จัดการผู้ใช้และ key</span>
+        <div class="spacer"></div>
+        <select id="audit-user" aria-label="กรองตามผู้ใช้"><option value="">ทุกคน</option></select>
+      </header>
+      <div class="table-wrap"><table class="tbl" id="audit"></table></div>
+      <div class="more"><button class="btn ghost" id="audit-more" hidden>โหลดเพิ่ม</button></div>
+    </section>
+
     <section class="card" id="scan-card">
       <header>
         <h2>ตรวจความปลอดภัยเว็บ</h2>
@@ -188,6 +243,7 @@
         <button class="btn" id="collector-toggle" hidden></button>
       </header>
       <div id="agents-body"><div class="empty">กำลังโหลด…</div></div>
+      <div id="keys-body" hidden></div>
     </section>
   </main>
 

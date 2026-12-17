@@ -13,8 +13,20 @@
     "port": 9000,
     "token": ""
   },
+  "server": {
+    "enabled": false,
+    "behindProxy": false,
+    "sessionHours": 12
+  },
+  "tls": {
+    "certFile": "",
+    "keyFile": "",
+    "pfxFile": "",
+    "passphrase": ""
+  },
   "ingest": {
-    "apiKey": "change-me-to-a-long-random-string"
+    "apiKey": "change-me-to-a-long-random-string",
+    "sharedKey": true
   },
   "demoTarget": {
     "enabled": true,
@@ -50,7 +62,8 @@
   },
   "storage": {
     "dbPath": "data/sentinel.db",
-    "retentionDays": 30
+    "retentionDays": 30,
+    "auditRetentionDays": 365
   },
   "simulation": {
     "allowSpoofedIpFromLoopback": true

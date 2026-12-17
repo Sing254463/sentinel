@@ -1,9 +1,9 @@
 // ตัวรับข้อมูลจาก agent บน server — เปิดพอร์ตแยกจากแดชบอร์ด รับเฉพาะคำขอที่มี API key
 // แดชบอร์ดจึงยังผูกกับ 127.0.0.1 ได้ (คนอื่นใน Wi-Fi เดียวกันมองไม่เห็นแดชบอร์ด)
-import http from 'node:http';
 import os from 'node:os';
-import crypto from 'node:crypto';
 import { config, updateConfig } from './config.js';
+import { createWebServer, tlsEnabled } from './tls.js';
+import { resolveKey } from './apikeys.js';
 import { bus } from './bus.js';
 import { ingestLines } from './logwatch.js';
 import { touchAgent } from './agents.js';
@@ -12,12 +12,6 @@ import { ingestAgentEvents } from './hostwatch.js';
 
 let server = null;
 let lastError = '';
-
-function safeEqual(a, b) {
-  const x = Buffer.from(String(a));
-  const y = Buffer.from(String(b));
-  return x.length === y.length && crypto.timingSafeEqual(x, y);
-}
 
 function json(res, status, data) {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
@@ -53,36 +47,38 @@ async function route(req, res) {
   const url = new URL(req.url, 'http://collector.local');
   if (url.pathname === '/' && req.method === 'GET') return json(res, 200, { service: 'sentinel-collector', ok: true });
 
-  const key = req.headers['x-api-key'] || '';
-  if (!config.ingest.apiKey || !safeEqual(key, config.ingest.apiKey)) return json(res, 401, { error: 'invalid api key' });
+  const ip = remoteOf(req);
+  // key กลาง (customer = '') หรือ key ของลูกค้ารายใดรายหนึ่ง — ที่มาของข้อมูลยึดตาม key เสมอ
+  const k = resolveKey(req.headers['x-api-key'], ip);
+  if (!k) return json(res, 401, { error: 'invalid api key' });
   if (req.method !== 'POST') return json(res, 405, { error: 'POST only' });
   const body = await readJson(req);
-  const ip = remoteOf(req);
+  const customer = k.customer;
 
   if (url.pathname === '/api/agent/heartbeat') {
-    const a = touchAgent(body.agent, ip, { status: body.status });
-    return json(res, 200, { ok: true, name: a.name, serverTime: Date.now() });
+    const a = touchAgent(body.agent, ip, { status: body.status, customer });
+    return json(res, 200, { ok: true, name: a.name, customer, serverTime: Date.now() });
   }
 
   if (url.pathname === '/api/agent/logs') {
     const lines = Array.isArray(body.lines) ? body.lines.slice(0, 5000) : body.lines ? [body.lines] : [];
-    const name = String(body.agent?.name || ip).slice(0, 60);
-    const parsed = ingestLines(lines, { format: body.format === 'combined' ? 'combined' : 'w3c', fields: body.fields, source: `agent:${name}` });
-    touchAgent(body.agent, ip, { lines: parsed, status: body.status });
+    const a = touchAgent(body.agent, ip, { status: body.status, customer });
+    const parsed = ingestLines(lines, { format: body.format === 'combined' ? 'combined' : 'w3c', fields: body.fields, source: `agent:${a.name}` });
+    touchAgent(body.agent, ip, { lines: parsed, status: body.status, customer });
     return json(res, 200, { ok: true, received: lines.length, parsed });
   }
 
   // เหตุการณ์ระดับเครื่อง: ไฟล์บนเว็บเปลี่ยน (FIM) และ Windows Event Log
   if (url.pathname === '/api/agent/events') {
     const items = Array.isArray(body.events) ? body.events.slice(0, 500) : [];
-    const a = touchAgent(body.agent, ip, { status: body.status });
+    const a = touchAgent(body.agent, ip, { status: body.status, customer });
     return json(res, 200, { ok: true, results: ingestAgentEvents(items, a.name) });
   }
 
   // แอปบน server ส่งเหตุการณ์ตรงมาได้ด้วย (รูปแบบเดียวกับ /api/ingest ของแดชบอร์ด)
   if (url.pathname === '/api/ingest') {
     const items = Array.isArray(body) ? body.slice(0, 500) : [body];
-    return json(res, 200, { ok: true, results: items.map((it) => ingestOne(it, req.headers['x-app-name'])) });
+    return json(res, 200, { ok: true, results: items.map((it) => ingestOne(it, req.headers['x-app-name'], customer)) });
   }
 
   return json(res, 404, { error: 'not found' });
@@ -104,6 +100,8 @@ export function collectorStatus() {
     listening: Boolean(server?.listening),
     host: config.collector.host,
     port: config.collector.port,
+    tls: tlsEnabled(),
+    publicUrl: config.collector.publicUrl || '',
     addresses: lanAddresses(),
     error: lastError,
   };
@@ -113,11 +111,18 @@ export function startCollector() {
   if (server || !config.collector.enabled) return Promise.resolve(collectorStatus());
   return new Promise((resolve) => {
     lastError = '';
-    server = http.createServer((req, res) =>
-      route(req, res).catch((err) => {
-        if (!res.headersSent) json(res, err.status || 500, { error: err.message });
-      }),
-    );
+    try {
+      server = createWebServer((req, res) =>
+        route(req, res).catch((err) => {
+          if (!res.headersSent) json(res, err.status || 500, { error: err.message });
+        }),
+      );
+    } catch (err) {
+      lastError = err.message;
+      console.error(`[collector] เปิดไม่สำเร็จ: ${lastError}`);
+      server = null;
+      return resolve(collectorStatus());
+    }
     server.once('error', (err) => {
       lastError = err.code === 'EADDRINUSE' ? `พอร์ต ${config.collector.port} ถูกใช้อยู่` : err.message;
       console.error(`[collector] เปิดไม่สำเร็จ: ${lastError}`);

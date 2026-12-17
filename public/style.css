@@ -457,3 +457,40 @@ pre.code { margin: 0; padding: 10px 12px; background: var(--surface-2); border-r
 .mitre { display: flex; flex-direction: column; gap: 3px; }
 .mitre a { color: var(--ink); text-decoration: none; font-size: 12.5px; }
 .mitre a:hover b { text-decoration: underline; color: var(--accent); }
+
+/* ---------- โหมด server: login / ผู้ใช้ / สิทธิ์ ---------- */
+.user-menu { position: relative; }
+.user-menu #me-btn { gap: 6px; }
+.me-panel { position: absolute; right: 0; top: calc(100% + 6px); z-index: 40; display: flex; flex-direction: column; gap: 6px; padding: 8px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow); min-width: 160px; }
+.me-panel[hidden] { display: none; }
+.auth { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; background: var(--page); padding: 16px; overflow: auto; }
+.auth[hidden] { display: none; }
+.auth-box { width: min(380px, 100%); display: flex; flex-direction: column; gap: 12px; background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 24px; box-shadow: var(--shadow); }
+.auth-box[hidden] { display: none; }
+.auth-box h1 { font-size: 18px; margin: 0; }
+.auth-box .btn.primary { justify-content: center; padding: 8px; }
+.auth-brand { display: flex; align-items: center; gap: 8px; font-size: 16px; }
+.auth-brand svg { width: 22px; height: 22px; fill: var(--sev-critical); }
+.auth-err { color: var(--sev-critical); font-size: 13px; min-height: 0; }
+.auth-err:empty { display: none; }
+body.locked > header.top > :not(.brand), body.locked > main { visibility: hidden; }
+.secret-box { border: 1px solid color-mix(in srgb, var(--good) 45%, var(--border)); background: color-mix(in srgb, var(--good) 7%, var(--surface));
+  border-radius: 10px; padding: 10px 12px; margin: 0 0 12px; font-size: 13px; }
+.secret-box .cmd { margin-top: 6px; }
+.role-help { margin-top: 10px; }
+.role-help summary { cursor: pointer; }
+.tbl select.inline { padding: 2px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
+.tbl tr.off td { opacity: 0.55; }
+.audit-fail { color: var(--sev-critical); font-weight: 600; }
+.keys-h { margin: 18px 0 4px; font-size: 13px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+
+/* ซ่อนปุ่ม/ส่วนที่บทบาทนี้ไม่มีสิทธิ์ (server ปฏิเสธอยู่แล้ว — ตรงนี้แค่ไม่ให้เห็นปุ่มที่กดไม่ได้) */
+body:not(.can-defend) [data-block], body:not(.can-defend) [data-unblock], body:not(.can-defend) #block-form,
+body:not(.can-agents) [data-remove-agent], body:not(.can-agents) #collector-toggle, body:not(.can-agents) #keys-body,
+body:not(.can-scan) [data-del-scan], body:not(.can-scan) [data-recheck], body:not(.can-scan) #scan-form, body:not(.can-scan) #zap-drop,
+body:not(.can-scan) #session-stop,
+body:not(.can-exploit) #exploit-card,
+body:not(.can-settings) #alerts-card, body:not(.can-settings) #test-alert, body:not(.can-settings) [data-unwatch], body:not(.can-settings) #vuln-watch-add { display: none !important; }
+.mode:disabled { cursor: default; opacity: 1; }

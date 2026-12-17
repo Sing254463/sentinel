@@ -22,7 +22,14 @@ const DEFAULTS = {
     upstreamTimeoutMs: 30000,
   },
   dashboard: { host: '127.0.0.1', port: 9000, token: '' },
-  ingest: { apiKey: '' },
+  // โหมด server (เวอร์ชัน Web): ทีม IT/Dev หลายคนเข้าผ่านเบราว์เซอร์ — บังคับ login + บทบาท (RBAC) + audit log
+  // ต้องมี HTTPS: ใส่ไฟล์ใบรับรองใน tls หรือวางหลัง reverse proxy ที่ทำ HTTPS ให้ (behindProxy = true)
+  // แอป desktop (.exe) ไม่ใช้โหมดนี้ — ใช้คนเดียวบนเครื่องตัวเอง ไม่มี login
+  server: { enabled: false, behindProxy: false, sessionHours: 12 },
+  // HTTPS สำหรับแดชบอร์ดและตัวรับข้อมูลจาก agent — PEM (certFile + keyFile) หรือ PFX (pfxFile + passphrase)
+  tls: { certFile: '', keyFile: '', pfxFile: '', passphrase: '' },
+  // apiKey = key กลาง (ใช้ร่วมกันทุกเครื่อง) · sharedKey = false -> รับเฉพาะ key ที่ออกให้แต่ละลูกค้า
+  ingest: { apiKey: '', sharedKey: true },
   demoTarget: { enabled: true, port: 3000 },
   detection: {
     whitelist: ['127.0.0.1', '::1'],
@@ -49,9 +56,10 @@ const DEFAULTS = {
     webhook: { url: '', minSeverity: '' },
   },
   logWatch: { files: [] },
-  storage: { dbPath: 'data/sentinel.db', retentionDays: 30 },
+  storage: { dbPath: 'data/sentinel.db', retentionDays: 30, auditRetentionDays: 365 },
   simulation: { allowSpoofedIpFromLoopback: true },
-  collector: { enabled: false, host: '0.0.0.0', port: 9100 },
+  // publicUrl = ที่อยู่ที่ agent บน server ลูกค้าใช้ติดต่อกลับมา เช่น https://sentinel.example.com:9100 (ใช้สร้างคำสั่งติดตั้ง)
+  collector: { enabled: false, host: '0.0.0.0', port: 9100, publicUrl: '' },
   // ดึงรายการ CISA KEV (CVE ที่ถูกโจมตีจริง) จาก cisa.gov — ปิดได้ถ้าเครื่องไม่มีอินเทอร์เน็ต
   kev: { enabled: true, refreshHours: 24 },
   // ข่าวช่องโหว่ใหม่: NVD (CVE ระดับสูง/วิกฤต) + CISA KEV + GitHub Advisories + ข่าว RSS

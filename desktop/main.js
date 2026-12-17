@@ -24,6 +24,8 @@ app.setAppUserModelId(APP_ID); // จำเป็นสำหรับ toast not
 
 // เก็บ config.json และฐานข้อมูลไว้ที่ %APPDATA%\Sentinel (โฟลเดอร์ของโปรแกรมเขียนไม่ได้เมื่อติดตั้งเป็น exe)
 process.env.SENTINEL_HOME ??= app.getPath('userData');
+// แอป desktop = ผู้ใช้คนเดียว: ไม่ใช้โหมด server (login/RBAC) แม้ config จะเปิดไว้ — โหมดนั้นใช้กับ npm start บน server กลาง
+process.env.SENTINEL_DESKTOP = '1';
 
 let win = null;
 let tray = null;

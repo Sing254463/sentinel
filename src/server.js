@@ -10,6 +10,22 @@ import { startDemoTarget } from './demo-target.js';
 import { startKevUpdates } from './kev.js';
 import { startVulnFeed } from './vulnfeed.js';
 import { startExploit } from './exploit.js';
+import { serverMode, ensureAdmin, pruneAuth } from './auth.js';
+import { dashboardTls } from './tls.js';
+
+const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1']);
+
+/** โหมด server ต้องมี HTTPS — ไม่งั้นรหัสผ่านและ session วิ่งผ่านเครือข่ายแบบอ่านได้ */
+function checkServerMode() {
+  if (!serverMode()) return;
+  const host = config.dashboard.host;
+  if (dashboardTls() || LOOPBACK.has(host)) return;
+  if (config.server.behindProxy) return; // reverse proxy ทำ HTTPS ให้
+  throw new Error(
+    `โหมด server เปิดแดชบอร์ดให้เครื่องอื่นเข้า (${host}) แต่ยังไม่มี HTTPS — ` +
+      'ใส่ไฟล์ใบรับรองใน tls.certFile + tls.keyFile (หรือ tls.pfxFile) หรือวางไว้หลัง reverse proxy ที่ทำ HTTPS แล้วตั้ง server.behindProxy = true และ dashboard.host = "127.0.0.1"',
+  );
+}
 
 function listening(server, name, port) {
   return new Promise((resolve, reject) => {
@@ -26,6 +42,9 @@ export async function startSentinel() {
   if (!config.ingest.apiKey || config.ingest.apiKey.startsWith('change-me')) {
     updateConfig(['ingest', 'apiKey'], crypto.randomBytes(24).toString('base64url'));
   }
+
+  checkServerMode();
+  const initialAdmin = serverMode() ? await ensureAdmin() : null;
 
   const servers = [];
   const wait = [];
@@ -63,12 +82,21 @@ export async function startSentinel() {
   startExploit(); // ตรวจหา nuclei ไว้ล่วงหน้า (เฉพาะเมื่อเปิด exploit.enabled)
   await startCollector(); // เปิดเฉพาะเมื่อ collector.enabled = true (พอร์ตชนจะไม่ทำให้ระบบหลักล้ม)
   // retentionDays = 0 -> เก็บประวัติไว้ตลอด ไม่ลบ
-  const prune = () => config.storage.retentionDays > 0 && pruneOld(config.storage.retentionDays);
+  const prune = () => {
+    if (config.storage.retentionDays > 0) pruneOld(config.storage.retentionDays);
+    pruneAuth(); // session หมดอายุ + audit log เก่ากว่า storage.auditRetentionDays
+  };
   prune();
   setInterval(prune, 3600_000).unref();
 
+  if (serverMode() && config.server.behindProxy && !LOOPBACK.has(config.dashboard.host)) {
+    warnings.push(`server.behindProxy = true แต่แดชบอร์ดผูกกับ ${config.dashboard.host} — เครื่องอื่นเข้าตรงแบบ HTTP ได้โดยไม่ผ่าน proxy ควรตั้ง dashboard.host = "127.0.0.1"`);
+    console.warn(`[sentinel] ${warnings.at(-1)}`);
+  }
+
   return {
-    dashboardUrl: `http://${config.dashboard.host === '0.0.0.0' ? '127.0.0.1' : config.dashboard.host}:${config.dashboard.port}`,
+    dashboardUrl: `${dashboardTls() ? 'https' : 'http'}://${config.dashboard.host === '0.0.0.0' ? '127.0.0.1' : config.dashboard.host}:${config.dashboard.port}`,
+    initialAdmin,
     close: () => servers.forEach((s) => s.close()),
     warnings,
   };

@@ -23,7 +23,12 @@ const state = {
   overview: null,
   token: '',
   sound: false,
+  serverMode: false, // เวอร์ชัน Web: ต้อง login + สิทธิ์ตามบทบาท
+  me: null,
+  perms: new Set(),
+  roles: {},
 };
+const can = (perm) => state.perms.has(perm);
 
 /* ---------- utils ---------- */
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -51,13 +56,18 @@ function storage(fn) {
 }
 
 async function api(path, opts = {}) {
-  const headers = { ...(opts.headers || {}) };
+  // x-sentinel-csrf: server ยอมรับคำขอที่แก้ไขข้อมูลเฉพาะที่มี header นี้ (เว็บอื่นส่งข้ามโดเมนมาไม่ได้)
+  const headers = { 'x-sentinel-csrf': '1', ...(opts.headers || {}) };
   if (state.token) headers['x-sentinel-token'] = state.token;
   if (opts.body && typeof opts.body !== 'string') {
     headers['content-type'] = 'application/json';
     opts.body = JSON.stringify(opts.body);
   }
   const res = await fetch(path, { ...opts, headers });
+  if (res.status === 401 && state.serverMode) {
+    showLogin('หมดเวลาการใช้งาน กรุณาเข้าสู่ระบบอีกครั้ง');
+    throw new Error('กรุณาเข้าสู่ระบบ');
+  }
   if (res.status === 401) {
     const t = prompt('แดชบอร์ดนี้ตั้งรหัสผ่าน (dashboard.token) ไว้ กรุณากรอก:');
     if (t) {
@@ -66,9 +76,120 @@ async function api(path, opts = {}) {
       return api(path, opts);
     }
   }
-  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    if (err.code === 'must_change_password') showPassword(true);
+    throw new Error(err.error || res.statusText);
+  }
   return res.json();
 }
+
+/* ---------- เข้าสู่ระบบ (โหมด server) ---------- */
+function showAuth(which) {
+  document.body.classList.add('locked');
+  $('#auth').hidden = false;
+  $('#login-form').hidden = which !== 'login';
+  $('#pw-form').hidden = which !== 'pw';
+  $(which === 'login' ? '#login-form' : '#pw-form').querySelector('input')?.focus();
+}
+function hideAuth() {
+  document.body.classList.remove('locked');
+  $('#auth').hidden = true;
+}
+function showLogin(msg = '') {
+  $('#login-err').textContent = msg;
+  $('#login-form').reset();
+  showAuth('login');
+}
+// forced = รหัสผ่านชั่วคราวจาก admin -> ต้องเปลี่ยนก่อนใช้งาน
+function showPassword(forced) {
+  $('#pw-form').reset();
+  $('#pw-err').textContent = '';
+  $('#pw-form').dataset.forced = forced ? '1' : '';
+  $('#pw-title').textContent = forced ? 'ตั้งรหัสผ่านของคุณ' : 'เปลี่ยนรหัสผ่าน';
+  $('#pw-note').textContent = forced ? 'คุณใช้รหัสผ่านชั่วคราวอยู่ — ตั้งรหัสผ่านใหม่ก่อนเริ่มใช้งาน (ใส่รหัสชั่วคราวในช่องแรก)' : 'เครื่องอื่นที่ login ด้วยบัญชีนี้อยู่จะถูกออกจากระบบ';
+  $('#pw-cancel').hidden = forced;
+  $('#pw-logout').hidden = !forced;
+  showAuth('pw');
+}
+
+function applyAuth(a) {
+  state.serverMode = Boolean(a.serverMode);
+  state.me = a.user;
+  state.perms = new Set(a.perms || []);
+  if (a.roles) state.roles = a.roles;
+  for (const p of ['view', 'defend', 'agents', 'scan', 'exploit', 'settings', 'users']) document.body.classList.toggle(`can-${p}`, can(p));
+  const menu = $('#user-menu');
+  menu.hidden = !(state.serverMode && a.user);
+  if (a.user) {
+    $('#me-name').textContent = a.user.username;
+    $('#me-role').textContent = a.user.roleLabel;
+  }
+  $('#users-card').hidden = !(state.serverMode && can('users'));
+  $('#audit-card').hidden = !(state.serverMode && can('users'));
+}
+
+$('#login-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const btn = f.querySelector('button');
+  btn.disabled = true;
+  $('#login-err').textContent = '';
+  try {
+    const r = await fetch('/api/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-sentinel-csrf': '1' },
+      body: JSON.stringify({ username: f.elements.username.value.trim(), password: f.elements.password.value }),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || 'เข้าสู่ระบบไม่สำเร็จ');
+    location.reload(); // โหลดใหม่ทั้งหน้าด้วยสิทธิ์ของผู้ใช้คนนี้
+  } catch (err) {
+    $('#login-err').textContent = err.message;
+    f.elements.password.value = '';
+    f.elements.password.focus();
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$('#pw-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const next = f.elements.next.value;
+  if (next !== f.elements.confirm.value) {
+    $('#pw-err').textContent = 'รหัสผ่านใหม่ทั้งสองช่องไม่ตรงกัน';
+    return;
+  }
+  try {
+    await api('/api/me/password', { method: 'POST', body: { current: f.elements.current.value, next } });
+    if (f.dataset.forced) return location.reload();
+    hideAuth();
+    toast({ title: 'เปลี่ยนรหัสผ่านแล้ว', body: 'เครื่องอื่นที่ใช้บัญชีนี้ถูกออกจากระบบ', color: 'var(--good)' });
+  } catch (err) {
+    $('#pw-err').textContent = err.message;
+  }
+});
+$('#pw-cancel').addEventListener('click', hideAuth);
+async function doLogout() {
+  await fetch('/api/logout', { method: 'POST', headers: { 'x-sentinel-csrf': '1' } }).catch(() => {});
+  location.reload();
+}
+$('#pw-logout').addEventListener('click', doLogout);
+$('#logout').addEventListener('click', doLogout);
+$('#pw-open').addEventListener('click', () => {
+  $('#me-panel').hidden = true;
+  showPassword(false);
+});
+$('#me-btn').addEventListener('click', (e) => {
+  e.stopPropagation();
+  const p = $('#me-panel');
+  p.hidden = !p.hidden;
+  $('#me-btn').setAttribute('aria-expanded', String(!p.hidden));
+});
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('#user-menu')) $('#me-panel').hidden = true;
+});
 
 /* ---------- tooltip ---------- */
 const tip = $('#tip');
@@ -372,6 +493,8 @@ function renderInfo() {
     i.mode === 'block'
       ? `<span class="dot" style="background:var(--good)"></span>โหมด: <b>บล็อกอัตโนมัติ</b>`
       : `<span class="dot" style="background:var(--sev-medium)"></span>โหมด: <b>เฝ้าดูอย่างเดียว</b>`;
+  $('#mode').disabled = !can('defend');
+  $('#mode').title = can('defend') ? 'คลิกเพื่อสลับโหมด' : 'บทบาทของคุณสลับโหมดไม่ได้';
   const traps = i.honeypot.flatMap((t) => t.paths).slice(0, 12);
   const rows = [
     ['ตัวดักจับ', `<span class="mono">${esc(i.sensor)}</span> → <span class="mono">${esc(i.upstream || '-')}</span>`],
@@ -380,6 +503,7 @@ function renderInfo() {
     ['กับดัก', traps.length ? `<div class="chips">${traps.map((p) => `<span class="chip mono">${esc(p)}</span>`).join('')}</div>` : '<span class="muted">ปิดอยู่</span>'],
     ['ไฟล์ log ที่เฝ้าดู', i.logFiles.length ? i.logFiles.map((f) => `<span class="mono">${esc(f)}</span>`).join('<br>') : '<span class="muted">ไม่มี</span>'],
     ['ทำงานมาแล้ว', ago(i.startedAt).replace('ที่แล้ว', '')],
+    ['รูปแบบ', `${i.serverMode ? `Web (โหมด server) · ${i.https ? '🔒 HTTPS' : '<span class="status-off">HTTP — ใช้ได้เฉพาะเครื่องนี้</span>'}` : 'ผู้ใช้คนเดียว (แอป desktop)'}${i.version ? ` · v${esc(i.version)}` : ''}`],
   ];
   $('#info').innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
 }
@@ -1019,11 +1143,21 @@ let chosenIp = storage(() => localStorage.getItem('sentinel-collector-ip')) || '
 async function loadCollector() {
   collector = await api('/api/collector');
   renderCollector();
+  if (can('agents')) loadKeys().catch(() => {});
 }
 
 function psQuote(s) {
   return `'${String(s).replace(/'/g, "''")}'`;
 }
+
+// ที่อยู่ที่ agent บน server ใช้ส่งข้อมูลกลับมา: collector.publicUrl ถ้าตั้งไว้ ไม่งั้นใช้ IP ที่เลือก
+function collectorUrl() {
+  const c = collector;
+  if (!c) return '';
+  if (c.publicUrl) return c.publicUrl.replace(/\/+$/, '');
+  return `${c.tls ? 'https' : 'http'}://${chosenIp || '<IP เครื่องนี้>'}:${c.port}`;
+}
+const agentCmd = (url, key) => `powershell -ExecutionPolicy Bypass -File .\\sentinel-agent.ps1 -Collector ${url} -ApiKey ${psQuote(key)}`;
 
 function renderCollector() {
   const c = collector;
@@ -1039,7 +1173,7 @@ function renderCollector() {
         <thead><tr><th>ชื่อ</th><th>สถานะ</th><th class="hide-sm">เครื่อง</th><th class="hide-sm">IP</th><th>ติดต่อล่าสุด</th><th class="num">log ที่ได้รับ</th><th></th></tr></thead><tbody>
         ${c.agents
           .map(
-            (a) => `<tr style="cursor:default"><td><b>${esc(a.name)}</b> <span class="hint">v${esc(a.version)}</span><div class="hint hide-sm mono">${esc(a.status?.file || a.status?.logDir || '')}</div>${agentFeatures(a)}</td>
+            (a) => `<tr style="cursor:default"><td>${a.customer ? `<span class="chip" title="ลูกค้า (ตาม API key)">${esc(a.customer)}</span> <b>${esc(a.name.slice(a.customer.length + 1))}</b>` : `<b>${esc(a.name)}</b>`} <span class="hint">v${esc(a.version)}</span><div class="hint hide-sm mono">${esc(a.status?.file || a.status?.logDir || '')}</div>${agentFeatures(a)}</td>
             <td>${a.online ? '<span class="status-on">● ออนไลน์</span>' : '<span class="status-off">● ขาดการติดต่อ</span>'}</td>
             <td class="hide-sm">${esc(a.host)}</td><td class="hide-sm mono">${esc(a.ip)}</td>
             <td class="time">${ago(a.lastSeen)}</td><td class="num">${fmtN(a.linesTotal)} บรรทัด</td>
@@ -1055,8 +1189,10 @@ function renderCollector() {
 
   const addrs = c.addresses;
   if (!addrs.some((a) => a.address === chosenIp)) chosenIp = (addrs.find((a) => /^(192\.168|10\.|172\.(1[6-9]|2\d|3[01]))\./.test(a.address) && !/vEthernet|WSL|VirtualBox|VMware/i.test(a.iface)) || addrs[0] || {}).address || '';
-  const url = `http://${chosenIp || '<IP เครื่องนี้>'}:${c.port}`;
-  const base = `powershell -ExecutionPolicy Bypass -File .\\sentinel-agent.ps1 -Collector ${url} -ApiKey ${psQuote(c.apiKey)}`;
+  const url = collectorUrl();
+  // key กลางส่งมาเฉพาะคนที่มีสิทธิ์ และเมื่อยังเปิดใช้ key กลางอยู่ — ไม่งั้นใช้คำสั่งที่ได้ตอนสร้าง key ของลูกค้า
+  const noKeyCmd = (what) => `<div class="hint">${c.sharedKey ? 'เฉพาะผู้ที่มีสิทธิ์จัดการ agent' : 'ปิด key กลางอยู่ —'} ใช้คำสั่ง${what}ที่ได้ตอน <b>สร้าง API key ของลูกค้า</b> ด้านล่าง</div>`;
+  const base = agentCmd(url, c.apiKey);
   const cmdTest = `${base} -Test`;
   const cmdInstall = `${base} -Install`;
   const fw = `New-NetFirewallRule -DisplayName "Sentinel collector" -Direction Inbound -Protocol TCP -LocalPort ${c.port} -RemoteAddress <IP ของ server> -Action Allow`;
@@ -1067,18 +1203,24 @@ function renderCollector() {
       <li><span class="s-title">ดาวน์โหลด agent แล้วคัดลอกไปไว้บน server</span>
         <span class="s-note">เป็นไฟล์ PowerShell ไฟล์เดียว อ่าน log ของ IIS อย่างเดียว ไม่แก้ไขอะไรบน server · ใส่ไว้ใน repo ของเว็บให้ deploy ไปพร้อมกันก็ได้ (เช่น <span class="mono">tools\\sentinel-agent\\</span>) <b>แต่ห้ามใส่ใน public\\</b> · ตอนติดตั้ง agent จะย้ายตัวเองไปไว้ที่ <span class="mono">C:\\ProgramData\\SentinelAgent\\</span></span>
         <div><a class="btn" href="/agent/sentinel-agent.ps1" download="sentinel-agent.ps1">⬇ ดาวน์โหลด sentinel-agent.ps1</a></div></li>
-      <li><span class="s-title">เลือก IP ของเครื่องนี้ที่ server มองเห็น</span>
-        <span class="s-note">ปกติคือ IP วง Wi-Fi/LAN ของบริษัท (มักขึ้นต้นด้วย 192.168. หรือ 10.)</span>
-        <div><select id="collector-ip">${addrs.map((a) => `<option value="${esc(a.address)}" ${a.address === chosenIp ? 'selected' : ''}>${esc(a.address)} — ${esc(a.iface)}</option>`).join('') || '<option>ไม่พบ IP</option>'}</select></div></li>
+      ${
+        c.publicUrl
+          ? `<li><span class="s-title">agent จะส่งข้อมูลมาที่ <span class="mono">${esc(c.publicUrl)}</span></span>
+        <span class="s-note">ตั้งไว้ใน <span class="mono">collector.publicUrl</span> ของ config.json</span></li>`
+          : `<li><span class="s-title">เลือก IP ของเครื่องนี้ที่ server มองเห็น</span>
+        <span class="s-note">ปกติคือ IP วง Wi-Fi/LAN ของบริษัท (มักขึ้นต้นด้วย 192.168. หรือ 10.) · ถ้า server อยู่นอกบริษัท ให้ตั้ง <span class="mono">collector.publicUrl</span> เป็นชื่อโดเมน HTTPS</span>
+        <div><select id="collector-ip">${addrs.map((a) => `<option value="${esc(a.address)}" ${a.address === chosenIp ? 'selected' : ''}>${esc(a.address)} — ${esc(a.iface)}</option>`).join('') || '<option>ไม่พบ IP</option>'}</select></div></li>`
+      }
       <li><span class="s-title">บน server: เปิด PowerShell (Run as Administrator) ในโฟลเดอร์ที่วางไฟล์ แล้วทดสอบการเชื่อมต่อ</span>
         <span class="s-note">ควรขึ้น <b>OK - Sentinel answered</b></span>
-        <div class="cmd"><pre class="code mono">${esc(cmdTest)}</pre><button class="btn small" data-copy="${esc(cmdTest)}">คัดลอก</button></div></li>
+        ${c.apiKey ? `<div class="cmd"><pre class="code mono">${esc(cmdTest)}</pre><button class="btn small" data-copy="${esc(cmdTest)}">คัดลอก</button></div>` : noKeyCmd('ทดสอบ')}</li>
       <li><span class="s-title">ติดตั้งให้ทำงานตลอด (เริ่มเองเมื่อ server รีสตาร์ต)</span>
         <span class="s-note">ถ้า server มีหลายเว็บ agent จะถามให้ระบุ <span class="mono">-Site "ชื่อเว็บ"</span> · ถอนการติดตั้งด้วย <span class="mono">-Uninstall</span><br>
           นอกจาก log แล้ว agent จะ<b>เฝ้าไฟล์ในโฟลเดอร์เว็บ</b> (จับ web shell / web.config ถูกแก้) และ<b>อ่าน Windows Event Log ที่สำคัญ</b> ให้ด้วย —
           ถ้าหาโฟลเดอร์เว็บเองไม่เจอ ให้เพิ่ม <span class="mono">-WebRoot "D:\\sites\\myweb"</span> · ปิดได้ด้วย <span class="mono">-NoFim</span> / <span class="mono">-NoEventLog</span></span>
-        <div class="cmd"><pre class="code mono">${esc(cmdInstall)}</pre><button class="btn small" data-copy="${esc(cmdInstall)}">คัดลอก</button></div></li>
+        ${c.apiKey ? `<div class="cmd"><pre class="code mono">${esc(cmdInstall)}</pre><button class="btn small" data-copy="${esc(cmdInstall)}">คัดลอก</button></div>` : noKeyCmd('ติดตั้ง')}</li>
     </ol>
+    ${c.tls ? '<div class="hint" style="margin:-4px 0 10px">🔒 รับข้อมูลผ่าน HTTPS (TLS 1.2 ขึ้นไป)</div>' : `<div class="callout" style="margin:-4px 0 10px">ตอนนี้รับข้อมูลแบบ <b>HTTP</b> — ใช้ได้ในวง LAN ของบริษัท แต่ถ้า agent ส่งผ่าน<b>อินเทอร์เน็ต</b> (server ลูกค้าอยู่นอกบริษัท) ต้องตั้ง HTTPS ก่อน ไม่งั้น log และ API key ถูกดักอ่านระหว่างทางได้ — ใส่ใบรับรองใน <span class="mono">tls</span> ของ config.json</div>`}
     <div class="callout"><b>ถ้าขั้นที่ 3 ไม่ผ่าน</b> — ส่วนใหญ่เป็นที่ Windows Firewall ของ <b>เครื่องนี้</b> (ตอนเปิดรับข้อมูลครั้งแรก Windows อาจถามให้อนุญาต ให้เลือก <i>Private networks</i>)
       หรือเพิ่มกฎเอง (PowerShell แบบ Administrator บนเครื่องนี้):
       <div class="cmd" style="margin-top:6px"><pre class="code mono">${esc(fw)}</pre><button class="btn small" data-copy="${esc(fw)}">คัดลอก</button></div>
@@ -1395,7 +1537,7 @@ function connect() {
   es.addEventListener('unblock', () => loadBlocks().then(scheduleOverview));
   es.addEventListener('config', (m) => {
     api('/api/info').then((i) => ((state.info = i), renderInfo()));
-    if (JSON.parse(m.data || '{}').alerts) loadAlerts().catch(() => {});
+    if (JSON.parse(m.data || '{}').alerts && can('settings')) loadAlerts().catch(() => {});
     loadCollector().catch(() => {});
   });
   es.addEventListener('session', (m) => {
@@ -1425,7 +1567,7 @@ function connect() {
   });
   es.addEventListener('exploit', (m) => {
     const { phase } = JSON.parse(m.data);
-    loadExploit().catch(() => {});
+    if (can('exploit')) loadExploit().catch(() => {});
     if (phase === 'done') loadScans().catch(() => {});
   });
   es.addEventListener('sigfeed', (m) => {
@@ -1741,6 +1883,296 @@ new ResizeObserver(([entry]) => {
   resizeTimer = setTimeout(() => state.overview && renderTimeline(state.overview), 100);
 }).observe($('#timeline'));
 
+/* ---------- API key ของลูกค้า ---------- */
+const keysState = { data: null, secret: null };
+
+async function loadKeys() {
+  keysState.data = await api('/api/keys');
+  renderKeys();
+}
+
+function copyCmd(text) {
+  return `<div class="cmd"><pre class="code mono">${esc(text)}</pre><button class="btn small" data-copy="${esc(text)}">คัดลอก</button></div>`;
+}
+
+function renderKeys() {
+  const d = keysState.data;
+  const el = $('#keys-body');
+  if (!d || !can('agents')) return (el.hidden = true);
+  el.hidden = false;
+  const sec = keysState.secret;
+  const url = collectorUrl();
+  const secretBox = sec
+    ? `<div class="secret-box"><b>API key ของ ${esc(sec.customer)}</b> — แสดงครั้งเดียว ระบบเก็บไว้แค่ค่า hash (ถ้าทำหาย ให้สร้างใหม่แล้วลบอันเดิม)
+        ${copyCmd(sec.key)}
+        <div style="margin-top:8px">ทดสอบบน server ของลูกค้า:</div>${copyCmd(`${agentCmd(url, sec.key)} -Test`)}
+        <div style="margin-top:8px">ติดตั้ง:</div>${copyCmd(`${agentCmd(url, sec.key)} -Install`)}
+        <div class="af-actions"><button type="button" class="btn small" data-key-hide>เก็บแล้ว ซ่อน key</button></div></div>`
+    : '';
+  const rows = d.keys
+    .map(
+      (k) => `<tr class="${k.disabled ? 'off' : ''}" style="cursor:default">
+        <td><b>${esc(k.customer)}</b>${k.label ? `<div class="hint">${esc(k.label)}</div>` : ''}</td>
+        <td class="mono">${esc(k.prefix)}…</td>
+        <td class="time hide-sm">${esc(fullTime(k.created))}${k.createdBy ? `<div class="hint">โดย ${esc(k.createdBy)}</div>` : ''}</td>
+        <td class="time">${k.lastUsed ? `${ago(k.lastUsed)}<div class="hint mono">${esc(k.lastIp)}</div>` : '<span class="hint">ยังไม่เคยใช้</span>'}</td>
+        <td>${k.disabled ? '<span class="status-off">● ปิดอยู่</span>' : '<span class="status-on">● ใช้งานได้</span>'}</td>
+        <td class="num" style="white-space:nowrap"><button class="btn small" data-key-toggle="${k.id}" data-disabled="${k.disabled ? '' : '1'}">${k.disabled ? 'เปิดใช้' : 'ปิด'}</button>
+          <button class="btn small" data-key-del="${k.id}" data-customer="${esc(k.customer)}">ลบ</button></td></tr>`,
+    )
+    .join('');
+  el.innerHTML = `
+    <h3 class="keys-h">API key ของลูกค้า <span class="hint">แยก key ต่อลูกค้า — รู้ว่าข้อมูลมาจากลูกค้ารายไหน (ชื่อที่ agent บอกมาเองปลอมได้ แต่ key ปลอมไม่ได้) · key หลุดปิดได้ทีละราย</span></h3>
+    <form class="inline-form" id="key-add">
+      <input name="customer" placeholder="ชื่อลูกค้า เช่น บริษัท ก" maxlength="40" required aria-label="ชื่อลูกค้า">
+      <input name="label" placeholder="หมายเหตุ (ไม่บังคับ) เช่น server QA" maxlength="60" aria-label="หมายเหตุ">
+      <button class="btn primary">สร้าง key</button>
+    </form>
+    ${secretBox}
+    <div class="table-wrap"><table class="tbl">
+      <thead><tr><th>ลูกค้า</th><th>key</th><th class="hide-sm">สร้างเมื่อ</th><th>ใช้ล่าสุด</th><th>สถานะ</th><th></th></tr></thead>
+      <tbody>${rows || '<tr style="cursor:default"><td colspan="6" class="hint">ยังไม่มี — สร้าง key ให้ลูกค้าแต่ละรายด้านบน</td></tr>'}
+      <tr style="cursor:default"><td><b>key กลาง</b><div class="hint">ใช้ร่วมกันทุกเครื่อง (แบบเดิม) — agent ไม่ถูกจัดเข้าลูกค้ารายใด</div></td><td class="mono">${collector?.apiKey ? esc(collector.apiKey.slice(0, 6)) + '…' : '—'}</td><td class="hide-sm"></td><td></td>
+        <td>${d.sharedKey ? '<span class="status-on">● ใช้งานได้</span>' : '<span class="status-off">● ปิดอยู่</span>'}</td>
+        <td class="num" style="white-space:nowrap"><button class="btn small" data-shared-toggle="${d.sharedKey ? '' : '1'}">${d.sharedKey ? 'ปิด' : 'เปิดใช้'}</button>
+          <button class="btn small" data-shared-rotate>สร้างใหม่</button></td></tr>
+      </tbody></table></div>`;
+}
+
+$('#keys-body').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (e.target.id !== 'key-add') return;
+  const f = e.target;
+  try {
+    const k = await api('/api/keys', { method: 'POST', body: { customer: f.elements.customer.value, label: f.elements.label.value } });
+    keysState.secret = k;
+    await loadKeys();
+    toast({ title: `สร้าง key ของ ${k.customer} แล้ว`, body: 'คัดลอกเก็บไว้ตอนนี้ — key แสดงครั้งเดียว', color: 'var(--good)' });
+  } catch (err) {
+    toast({ title: 'สร้าง key ไม่สำเร็จ', body: err.message, color: 'var(--sev-critical)' });
+  }
+});
+
+$('#keys-body').addEventListener('click', async (e) => {
+  const t = e.target;
+  const cp = t.closest('[data-copy]');
+  try {
+    if (cp) {
+      await navigator.clipboard.writeText(cp.dataset.copy).catch(() => toast({ title: 'คัดลอกไม่สำเร็จ', body: 'เลือกข้อความแล้วกด Ctrl+C แทน' }));
+      cp.textContent = 'คัดลอกแล้ว ✓';
+      setTimeout(() => (cp.textContent = 'คัดลอก'), 1500);
+    } else if (t.closest('[data-key-hide]')) {
+      keysState.secret = null;
+      renderKeys();
+    } else if (t.closest('[data-key-toggle]')) {
+      const b = t.closest('[data-key-toggle]');
+      const off = Boolean(b.dataset.disabled);
+      if (off && !confirm('ปิด key นี้?\nagent ของลูกค้ารายนี้จะส่งข้อมูลไม่ได้จนกว่าจะเปิดใช้อีกครั้ง')) return;
+      await api(`/api/keys/${b.dataset.keyToggle}`, { method: 'POST', body: { disabled: off } });
+      await loadKeys();
+    } else if (t.closest('[data-key-del]')) {
+      const b = t.closest('[data-key-del]');
+      if (!confirm(`ลบ key ของ "${b.dataset.customer}"?\nagent ที่ใช้ key นี้จะส่งข้อมูลไม่ได้อีก (ลบแล้วกู้คืนไม่ได้ — ถ้าแค่พักไว้ ให้ใช้ "ปิด")`)) return;
+      await api(`/api/keys/${b.dataset.keyDel}`, { method: 'DELETE' });
+      await loadKeys();
+    } else if (t.closest('[data-shared-toggle]')) {
+      const on = Boolean(t.closest('[data-shared-toggle]').dataset.sharedToggle);
+      if (!on && !confirm('ปิด key กลาง?\nagent ที่ติดตั้งด้วย key กลางจะส่งข้อมูลไม่ได้ — รับเฉพาะ key ของลูกค้า')) return;
+      await api('/api/keys/shared', { method: 'POST', body: { enabled: on } });
+      await loadCollector();
+    } else if (t.closest('[data-shared-rotate]')) {
+      if (!confirm('สร้าง key กลางใหม่?\nagent ทุกเครื่องที่ใช้ key กลางเดิมจะส่งข้อมูลไม่ได้ จนกว่าจะรัน -Install ซ้ำด้วย key ใหม่')) return;
+      collector = await api('/api/keys/shared/rotate', { method: 'POST' });
+      renderCollector();
+      await loadKeys();
+      toast({ title: 'สร้าง key กลางใหม่แล้ว', body: 'คำสั่งติดตั้งด้านบนใช้ key ใหม่แล้ว', color: 'var(--accent)' });
+    }
+  } catch (err) {
+    toast({ title: 'ทำรายการไม่สำเร็จ', body: err.message, color: 'var(--sev-critical)' });
+  }
+});
+
+/* ---------- ผู้ใช้และสิทธิ์ (โหมด server) ---------- */
+const PERM_TH = {
+  view: 'ดูแดชบอร์ด เหตุการณ์ และรายงาน',
+  defend: 'บล็อก / ปลดบล็อก IP, สลับโหมดบล็อก',
+  agents: 'เปิดรับข้อมูล, จัดการ agent และ API key ของลูกค้า',
+  scan: 'ตรวจความปลอดภัยเว็บ, นำเข้ารายงาน ZAP',
+  exploit: 'ยิงทดสอบช่องโหว่ (เฉพาะเป้าที่อนุญาตใน config)',
+  settings: 'ตั้งค่าแจ้งเตือน, ซอฟต์แวร์ที่เฝ้าข่าวช่องโหว่',
+  users: 'จัดการผู้ใช้, ดูบันทึกการใช้งาน',
+};
+const usersState = { list: [], secret: null };
+
+async function loadUsers() {
+  const d = await api('/api/users');
+  usersState.list = d.users;
+  state.roles = d.roles;
+  renderUsers();
+}
+
+function roleSelect(cur, attrs = '') {
+  return `<select ${attrs}>${Object.entries(state.roles)
+    .map(([k, r]) => `<option value="${esc(k)}" ${k === cur ? 'selected' : ''}>${esc(r.label)}</option>`)
+    .join('')}</select>`;
+}
+
+function renderUsers() {
+  const me = state.me?.username;
+  $('#user-add-role').innerHTML = Object.entries(state.roles)
+    .map(([k, r]) => `<option value="${esc(k)}" ${k === 'viewer' ? 'selected' : ''}>${esc(r.label)}</option>`)
+    .join('');
+  const sec = usersState.secret;
+  $('#user-secret').innerHTML = sec
+    ? `<div class="secret-box">รหัสผ่านชั่วคราวของ <b>${esc(sec.username)}</b> — แสดงครั้งเดียว ส่งให้เจ้าของบัญชีทางช่องทางที่ปลอดภัย (ระบบจะบังคับให้ตั้งรหัสใหม่ตอน login ครั้งแรก)
+        ${copyCmd(sec.password)}<div class="af-actions"><button type="button" class="btn small" data-user-hide>ส่งให้แล้ว ซ่อน</button></div></div>`
+    : '';
+  $('#users-body').innerHTML = `<div class="table-wrap"><table class="tbl">
+    <thead><tr><th>ชื่อผู้ใช้</th><th>บทบาท</th><th>สถานะ</th><th class="hide-sm">login ล่าสุด</th><th></th></tr></thead><tbody>
+    ${usersState.list
+      .map((u) => {
+        const self = u.username === me;
+        return `<tr class="${u.disabled ? 'off' : ''}" style="cursor:default">
+          <td><b>${esc(u.username)}</b>${self ? ' <span class="hint">(คุณ)</span>' : ''}</td>
+          <td>${self ? esc(state.roles[u.role]?.label || u.role) : roleSelect(u.role, `class="inline" data-user-role="${u.id}" aria-label="บทบาทของ ${esc(u.username)}"`)}</td>
+          <td>${u.disabled ? '<span class="status-off">● ระงับ</span>' : u.mustChange ? '<span class="hint">รอตั้งรหัสผ่าน</span>' : '<span class="status-on">● ใช้งานได้</span>'}</td>
+          <td class="time hide-sm">${u.lastLogin ? ago(u.lastLogin) : '<span class="hint">ยังไม่เคย</span>'}</td>
+          <td class="num" style="white-space:nowrap">${
+            self
+              ? ''
+              : `<button class="btn small" data-user-reset="${u.id}" data-name="${esc(u.username)}">รีเซ็ตรหัส</button>
+            <button class="btn small" data-user-disable="${u.id}" data-name="${esc(u.username)}" data-disabled="${u.disabled ? '' : '1'}">${u.disabled ? 'เปิดใช้' : 'ระงับ'}</button>
+            <button class="btn small" data-user-del="${u.id}" data-name="${esc(u.username)}">ลบ</button>`
+          }</td></tr>`;
+      })
+      .join('')}</tbody></table></div>`;
+  $('#roles-table').innerHTML = `<table class="tbl" style="margin-top:6px"><thead><tr><th>บทบาท</th><th>ทำอะไรได้</th></tr></thead><tbody>
+    ${Object.values(state.roles)
+      .map((r) => `<tr style="cursor:default"><td><b>${esc(r.label)}</b></td><td>${r.perms.map((p) => esc(PERM_TH[p] || p)).join(' · ')}</td></tr>`)
+      .join('')}</tbody></table>`;
+  const sel = $('#audit-user');
+  const cur = sel.value;
+  sel.innerHTML = `<option value="">ทุกคน</option>${usersState.list.map((u) => `<option ${u.username === cur ? 'selected' : ''}>${esc(u.username)}</option>`).join('')}`;
+}
+
+$('#user-add').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  try {
+    const r = await api('/api/users', { method: 'POST', body: { username: f.elements.username.value.trim(), role: f.elements.role.value } });
+    usersState.secret = { username: r.user.username, password: r.password };
+    f.reset();
+    await loadUsers();
+    loadAudit();
+  } catch (err) {
+    toast({ title: 'เพิ่มผู้ใช้ไม่สำเร็จ', body: err.message, color: 'var(--sev-critical)' });
+  }
+});
+
+$('#users-card').addEventListener('change', async (e) => {
+  const sel = e.target.closest('[data-user-role]');
+  if (!sel) return;
+  try {
+    await api(`/api/users/${sel.dataset.userRole}`, { method: 'POST', body: { role: sel.value } });
+    toast({ title: 'เปลี่ยนบทบาทแล้ว', body: 'ผู้ใช้คนนั้นต้อง login ใหม่เพื่อใช้สิทธิ์ใหม่', color: 'var(--accent)' });
+    loadAudit();
+  } catch (err) {
+    toast({ title: 'เปลี่ยนบทบาทไม่สำเร็จ', body: err.message, color: 'var(--sev-critical)' });
+  }
+  loadUsers();
+});
+
+$('#users-card').addEventListener('click', async (e) => {
+  const t = e.target;
+  const b = t.closest('[data-user-reset],[data-user-disable],[data-user-del],[data-user-hide],[data-copy]');
+  if (!b) return;
+  try {
+    if (b.dataset.copy !== undefined) {
+      await navigator.clipboard.writeText(b.dataset.copy).catch(() => toast({ title: 'คัดลอกไม่สำเร็จ', body: 'เลือกข้อความแล้วกด Ctrl+C แทน' }));
+      b.textContent = 'คัดลอกแล้ว ✓';
+      setTimeout(() => (b.textContent = 'คัดลอก'), 1500);
+      return;
+    }
+    if (b.dataset.userHide !== undefined) {
+      usersState.secret = null;
+      return renderUsers();
+    }
+    const name = b.dataset.name;
+    if (b.dataset.userReset) {
+      if (!confirm(`รีเซ็ตรหัสผ่านของ ${name}?\nรหัสเดิมใช้ไม่ได้ทันที และ ${name} จะถูกออกจากระบบทุกเครื่อง`)) return;
+      const r = await api(`/api/users/${b.dataset.userReset}/reset`, { method: 'POST' });
+      usersState.secret = { username: r.user.username, password: r.password };
+    } else if (b.dataset.userDisable) {
+      const disable = Boolean(b.dataset.disabled);
+      if (disable && !confirm(`ระงับบัญชี ${name}?\n${name} จะถูกออกจากระบบทันทีและ login ไม่ได้จนกว่าจะเปิดใช้อีกครั้ง`)) return;
+      await api(`/api/users/${b.dataset.userDisable}`, { method: 'POST', body: { disabled: disable } });
+    } else if (b.dataset.userDel) {
+      if (!confirm(`ลบบัญชี ${name}?\n(ประวัติใน audit log ยังอยู่)`)) return;
+      await api(`/api/users/${b.dataset.userDel}`, { method: 'DELETE' });
+    }
+    await loadUsers();
+    loadAudit();
+  } catch (err) {
+    toast({ title: 'ทำรายการไม่สำเร็จ', body: err.message, color: 'var(--sev-critical)' });
+  }
+});
+
+/* ---------- audit log ---------- */
+const AUDIT_TH = {
+  login: 'เข้าสู่ระบบ',
+  logout: 'ออกจากระบบ',
+  password_change: 'เปลี่ยนรหัสผ่าน',
+  denied: 'ถูกปฏิเสธ (ไม่มีสิทธิ์)',
+  block: 'บล็อก IP',
+  unblock: 'ปลดบล็อก IP',
+  mode: 'สลับโหมด',
+  collector: 'รับข้อมูลจาก server',
+  agent_remove: 'ลบ agent',
+  key_create: 'สร้าง API key',
+  key_disable: 'ปิด API key',
+  key_enable: 'เปิด API key',
+  key_delete: 'ลบ API key',
+  shared_key: 'key กลาง',
+  shared_key_rotate: 'สร้าง key กลางใหม่',
+  scan_check: 'ตรวจความปลอดภัยเว็บ',
+  scan_zap: 'นำเข้ารายงาน ZAP',
+  scan_delete: 'ลบผลตรวจ',
+  session_start: 'เริ่มเฝ้าขณะใช้งาน',
+  session_stop: 'หยุดเฝ้าขณะใช้งาน',
+  exploit_run: '⚡ ยิงทดสอบช่องโหว่',
+  exploit_stop: 'หยุดยิงทดสอบ',
+  alerts_save: 'แก้ตั้งค่าแจ้งเตือน',
+  alert_test: 'ทดสอบแจ้งเตือน',
+  vuln_watch: 'แก้ซอฟต์แวร์ที่เฝ้า',
+  user_create: 'เพิ่มผู้ใช้',
+  user_update: 'แก้ผู้ใช้',
+  user_reset: 'รีเซ็ตรหัสผ่าน',
+  user_delete: 'ลบผู้ใช้',
+};
+const auditState = { rows: [], total: 0 };
+
+async function loadAudit(more = false) {
+  if ($('#audit-card').hidden) return;
+  const user = $('#audit-user').value;
+  const d = await api(`/api/audit?limit=100&offset=${more ? auditState.rows.length : 0}${user ? `&user=${encodeURIComponent(user)}` : ''}`);
+  auditState.rows = more ? auditState.rows.concat(d.rows) : d.rows;
+  auditState.total = d.total;
+  $('#audit').innerHTML = `<thead><tr><th>เวลา</th><th>ผู้ใช้</th><th>การกระทำ</th><th>เป้าหมาย / รายละเอียด</th><th class="hide-sm">IP</th></tr></thead><tbody>${
+    auditState.rows
+      .map(
+        (r) => `<tr style="cursor:default"><td class="time" title="${esc(fullTime(r.ts))}">${ago(r.ts)}</td>
+          <td><b>${esc(r.user)}</b>${r.role ? ` <span class="hint">${esc(state.roles[r.role]?.label || r.role)}</span>` : ''}</td>
+          <td>${r.ok ? '' : '<span class="audit-fail">✖ </span>'}${esc(AUDIT_TH[r.action] || r.action)}</td>
+          <td>${r.target ? `<span class="mono">${esc(r.target)}</span> ` : ''}<span class="hint">${esc(r.detail)}</span></td>
+          <td class="mono hide-sm">${esc(r.ip)}</td></tr>`,
+      )
+      .join('') || '<tr style="cursor:default"><td colspan="5" class="hint">ยังไม่มีรายการ</td></tr>'
+  }</tbody>`;
+  $('#audit-more').hidden = auditState.rows.length >= auditState.total;
+}
+$('#audit-user').addEventListener('change', () => loadAudit());
+$('#audit-more').addEventListener('click', () => loadAudit(true));
+
 /* ---------- boot ---------- */
 async function refreshAll() {
   await loadBlocks();
@@ -1752,6 +2184,17 @@ async function boot() {
   state.token = urlToken || storage(() => sessionStorage.getItem('sentinel-token')) || '';
   if (urlToken) storage(() => sessionStorage.setItem('sentinel-token', urlToken));
   applyTheme(storage(() => localStorage.getItem('sentinel-theme')));
+
+  // โหมด server: ต้อง login ก่อน · แอป desktop: ผู้ใช้ local สิทธิ์เต็ม
+  let a = await api('/api/auth');
+  if (!a.serverMode && !a.user) {
+    // แอป desktop ที่ตั้ง dashboard.token ไว้: api() จะถาม token แล้วลองใหม่
+    await api('/api/me');
+    a = await api('/api/auth');
+  }
+  applyAuth(a);
+  if (a.serverMode && !a.user) return showLogin();
+  if (a.user?.mustChange) return showPassword(true);
   const savedRange = storage(() => localStorage.getItem('sentinel-range'));
   if (savedRange && RANGE_TH[savedRange]) {
     state.range = savedRange;
@@ -1766,9 +2209,10 @@ async function boot() {
   await refreshAll();
   await loadNotifs();
   await loadCollector().catch(() => {});
-  loadAlerts().catch(() => {});
+  if (can('settings')) loadAlerts().catch(() => {});
+  if (state.serverMode && can('users')) loadUsers().then(() => loadAudit()).catch(() => {});
   loadScans().catch(() => {});
-  loadExploit().catch(() => {});
+  if (can('exploit')) loadExploit().catch(() => {});
   loadKevStatus();
   loadVulns();
   loadSession().catch(() => {});
