@@ -494,3 +494,5 @@ body:not(.can-scan) #session-stop,
 body:not(.can-exploit) #exploit-card,
 body:not(.can-settings) #alerts-card, body:not(.can-settings) #test-alert, body:not(.can-settings) [data-unwatch], body:not(.can-settings) #vuln-watch-add { display: none !important; }
 .mode:disabled { cursor: default; opacity: 1; }
+.plain-agent { margin: 0 0 12px; }
+.plain-agent summary { cursor: pointer; }

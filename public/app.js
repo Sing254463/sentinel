@@ -1158,6 +1158,47 @@ function collectorUrl() {
   return `${c.tls ? 'https' : 'http'}://${chosenIp || '<IP เครื่องนี้>'}:${c.port}`;
 }
 const agentCmd = (url, key) => `powershell -ExecutionPolicy Bypass -File .\\sentinel-agent.ps1 -Collector ${url} -ApiKey ${psQuote(key)}`;
+// คำสั่งสั้นสำหรับไฟล์ที่ฝังค่าไว้แล้ว
+const shortCmd = (file, arg) => `powershell -ExecutionPolicy Bypass -File .\\${file} ${arg}`;
+const agentFileName = (customer, id) => {
+  const slug = String(customer || '').normalize('NFKD').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase().slice(0, 30);
+  return customer ? `sentinel-agent-${slug || `customer-${id}`}.ps1` : 'sentinel-agent.ps1';
+};
+
+/* agent ที่ตั้งค่าแล้ว: ฝังที่อยู่ Sentinel + API key ลงในไฟล์ — สร้างในเบราว์เซอร์นี้
+   (server เก็บ key ของลูกค้าแค่เป็น hash จึงสร้างไฟล์ที่มี key ให้ไม่ได้ — key เต็มมีแค่ตอนสร้าง) */
+let agentTemplate = null;
+async function buildAgent({ url, key, customer }) {
+  if (!url || /[<>\s'"]/.test(url) || !/^https?:\/\//.test(url)) throw new Error('ยังไม่รู้ที่อยู่ของ Sentinel — เลือก IP หรือตั้ง collector.publicUrl ก่อน');
+  if (!key || /[\r\n]/.test(key)) throw new Error('ไม่มี API key');
+  if (!agentTemplate) {
+    const r = await fetch('/agent/sentinel-agent.ps1', { cache: 'no-store' });
+    if (!r.ok) throw new Error(`โหลดไฟล์ agent ไม่ได้ (${r.status})`);
+    agentTemplate = await r.text(); // TextDecoder ตัด BOM ออก — ใส่กลับตอนบันทึก
+  }
+  let out = agentTemplate;
+  const q = (v) => String(v).replace(/'/g, "''");
+  for (const [name, v] of [['EmbeddedCollector', url], ['EmbeddedApiKey', key], ['EmbeddedFor', customer || '']]) {
+    const re = new RegExp(`^\\$${name} = ''`, 'm');
+    if (!re.test(out)) throw new Error('ไฟล์ agent บน server เป็นรุ่นเก่า ไม่มีช่องฝังค่า');
+    out = out.replace(re, () => `$${name} = '${q(v)}'`);
+  }
+  // BOM: ให้ PowerShell 5.1 อ่านเป็น UTF-8 (ไฟล์มีภาษาไทย)
+  return new Blob(['\uFEFF', out], { type: 'application/octet-stream' });
+}
+
+async function downloadAgent({ key, customer, id }) {
+  const blob = await buildAgent({ url: collectorUrl(), key, customer });
+  await api('/api/keys/download', { method: 'POST', body: { customer: customer || '' } }).catch(() => {}); // บันทึกลง audit log
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = agentFileName(customer, id);
+  document.body.appendChild(link);
+  link.click();
+  link.parentNode.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+  toast({ title: `ดาวน์โหลด ${link.download} แล้ว`, body: 'ไฟล์นี้มี API key — ห้ามใส่ใน Git · ติดตั้งเสร็จแล้วลบทิ้งได้', color: 'var(--accent)' });
+}
 
 function renderCollector() {
   const c = collector;
@@ -1200,9 +1241,6 @@ function renderCollector() {
   body.innerHTML = `
     <p style="margin:0 0 14px">${c.listening ? `<span class="status-on">● กำลังรอรับข้อมูลที่พอร์ต ${c.port}</span>` : `<span class="status-off">● เปิดพอร์ต ${c.port} ไม่ได้${c.error ? ': ' + esc(c.error) : ''}</span>`}</p>
     <ol class="steps">
-      <li><span class="s-title">ดาวน์โหลด agent แล้วคัดลอกไปไว้บน server</span>
-        <span class="s-note">เป็นไฟล์ PowerShell ไฟล์เดียว อ่าน log ของ IIS อย่างเดียว ไม่แก้ไขอะไรบน server · ใส่ไว้ใน repo ของเว็บให้ deploy ไปพร้อมกันก็ได้ (เช่น <span class="mono">tools\\sentinel-agent\\</span>) <b>แต่ห้ามใส่ใน public\\</b> · ตอนติดตั้ง agent จะย้ายตัวเองไปไว้ที่ <span class="mono">C:\\ProgramData\\SentinelAgent\\</span></span>
-        <div><a class="btn" href="/agent/sentinel-agent.ps1" download="sentinel-agent.ps1">⬇ ดาวน์โหลด sentinel-agent.ps1</a></div></li>
       ${
         c.publicUrl
           ? `<li><span class="s-title">agent จะส่งข้อมูลมาที่ <span class="mono">${esc(c.publicUrl)}</span></span>
@@ -1211,20 +1249,33 @@ function renderCollector() {
         <span class="s-note">ปกติคือ IP วง Wi-Fi/LAN ของบริษัท (มักขึ้นต้นด้วย 192.168. หรือ 10.) · ถ้า server อยู่นอกบริษัท ให้ตั้ง <span class="mono">collector.publicUrl</span> เป็นชื่อโดเมน HTTPS</span>
         <div><select id="collector-ip">${addrs.map((a) => `<option value="${esc(a.address)}" ${a.address === chosenIp ? 'selected' : ''}>${esc(a.address)} — ${esc(a.iface)}</option>`).join('') || '<option>ไม่พบ IP</option>'}</select></div></li>`
       }
+      <li><span class="s-title">ดาวน์โหลด agent ที่ตั้งค่าแล้ว แล้วคัดลอกไปไว้บน server</span>
+        <span class="s-note">ไฟล์ PowerShell ไฟล์เดียว <b>ฝังที่อยู่ของ Sentinel และ API key ไว้ในไฟล์แล้ว</b> ไม่ต้องพิมพ์อะไรเพิ่ม · อ่าน log ของ IIS อย่างเดียว ไม่แก้ไขอะไรบน server<br>
+          ⚠️ ไฟล์นี้มี API key — <b>ห้ามใส่ใน Git / ห้ามส่งต่อ</b> · ติดตั้งเสร็จแล้วลบทิ้งได้ (agent ย้ายตัวเองไปไว้ที่ <span class="mono">C:\\ProgramData\\SentinelAgent\\</span> ซึ่งจำกัดสิทธิ์แล้ว)</span>
+        <div>${
+          c.apiKey
+            ? `<button type="button" class="btn primary" data-agent-dl="shared">⬇ ดาวน์โหลด agent ที่ตั้งค่าแล้ว</button>`
+            : `<span class="hint">${c.sharedKey ? 'เฉพาะผู้ที่มีสิทธิ์จัดการ agent' : 'ปิด key กลางอยู่ —'} สร้าง <b>API key ของลูกค้า</b> ด้านล่าง แล้วกดดาวน์โหลด agent ที่ตั้งค่าแล้วของลูกค้ารายนั้น</span>`
+        }</div></li>
       <li><span class="s-title">บน server: เปิด PowerShell (Run as Administrator) ในโฟลเดอร์ที่วางไฟล์ แล้วทดสอบการเชื่อมต่อ</span>
         <span class="s-note">ควรขึ้น <b>OK - Sentinel answered</b></span>
-        ${c.apiKey ? `<div class="cmd"><pre class="code mono">${esc(cmdTest)}</pre><button class="btn small" data-copy="${esc(cmdTest)}">คัดลอก</button></div>` : noKeyCmd('ทดสอบ')}</li>
+        ${copyCmd(shortCmd('sentinel-agent.ps1', '-Test'))}</li>
       <li><span class="s-title">ติดตั้งให้ทำงานตลอด (เริ่มเองเมื่อ server รีสตาร์ต)</span>
         <span class="s-note">ถ้า server มีหลายเว็บ agent จะถามให้ระบุ <span class="mono">-Site "ชื่อเว็บ"</span> · ถอนการติดตั้งด้วย <span class="mono">-Uninstall</span><br>
           นอกจาก log แล้ว agent จะ<b>เฝ้าไฟล์ในโฟลเดอร์เว็บ</b> (จับ web shell / web.config ถูกแก้) และ<b>อ่าน Windows Event Log ที่สำคัญ</b> ให้ด้วย —
           ถ้าหาโฟลเดอร์เว็บเองไม่เจอ ให้เพิ่ม <span class="mono">-WebRoot "D:\\sites\\myweb"</span> · ปิดได้ด้วย <span class="mono">-NoFim</span> / <span class="mono">-NoEventLog</span></span>
-        ${c.apiKey ? `<div class="cmd"><pre class="code mono">${esc(cmdInstall)}</pre><button class="btn small" data-copy="${esc(cmdInstall)}">คัดลอก</button></div>` : noKeyCmd('ติดตั้ง')}</li>
+        ${copyCmd(shortCmd('sentinel-agent.ps1', '-Install'))}</li>
     </ol>
+    <details class="plain-agent"><summary class="hint">ใช้ไฟล์เปล่า (ไม่มี key) — เช่น เก็บไว้ใน repo ของเว็บให้ deploy ไปพร้อมกัน</summary>
+      <div class="s-note" style="margin:8px 0">ไฟล์เปล่าใส่ใน repo ได้ (เช่น <span class="mono">tools\\sentinel-agent\\</span>) <b>แต่ห้ามใส่ใน public\\</b> · แล้วระบุที่อยู่และ key ตอนติดตั้งด้วยคำสั่งเต็มด้านล่าง</div>
+      <div><a class="btn" href="/agent/sentinel-agent.ps1" download="sentinel-agent.ps1">⬇ ดาวน์โหลดไฟล์เปล่า</a></div>
+      ${c.apiKey ? `<div style="margin-top:8px">ทดสอบ:</div>${copyCmd(cmdTest)}<div style="margin-top:8px">ติดตั้ง:</div>${copyCmd(cmdInstall)}` : `<div style="margin-top:8px">${noKeyCmd('เต็ม')}</div>`}
+    </details>
     ${c.tls ? '<div class="hint" style="margin:-4px 0 10px">🔒 รับข้อมูลผ่าน HTTPS (TLS 1.2 ขึ้นไป)</div>' : `<div class="callout" style="margin:-4px 0 10px">ตอนนี้รับข้อมูลแบบ <b>HTTP</b> — ใช้ได้ในวง LAN ของบริษัท แต่ถ้า agent ส่งผ่าน<b>อินเทอร์เน็ต</b> (server ลูกค้าอยู่นอกบริษัท) ต้องตั้ง HTTPS ก่อน ไม่งั้น log และ API key ถูกดักอ่านระหว่างทางได้ — ใส่ใบรับรองใน <span class="mono">tls</span> ของ config.json</div>`}
     <div class="callout"><b>ถ้าขั้นที่ 3 ไม่ผ่าน</b> — ส่วนใหญ่เป็นที่ Windows Firewall ของ <b>เครื่องนี้</b> (ตอนเปิดรับข้อมูลครั้งแรก Windows อาจถามให้อนุญาต ให้เลือก <i>Private networks</i>)
       หรือเพิ่มกฎเอง (PowerShell แบบ Administrator บนเครื่องนี้):
       <div class="cmd" style="margin-top:6px"><pre class="code mono">${esc(fw)}</pre><button class="btn small" data-copy="${esc(fw)}">คัดลอก</button></div>
-      และเครือข่ายของบริษัทต้องยอมให้ server ติดต่อกลับมาที่เครื่องนี้ได้ · IP ของเครื่องนี้อาจเปลี่ยนเมื่อต่อ Wi-Fi ใหม่ ถ้าเปลี่ยนให้รัน -Install ซ้ำด้วย IP ใหม่</div>
+      และเครือข่ายของบริษัทต้องยอมให้ server ติดต่อกลับมาที่เครื่องนี้ได้ · IP ของเครื่องนี้อาจเปลี่ยนเมื่อต่อ Wi-Fi ใหม่ ถ้าเปลี่ยน ให้ดาวน์โหลด agent ใหม่แล้วรัน -Install ซ้ำ</div>
     <h3 style="margin:16px 0 4px;font-size:13px">Server ที่เชื่อมต่อแล้ว</h3>
     ${agentsTable || '<div class="hint">ยังไม่มี — ทำตามขั้นตอนด้านบน แล้ว server จะขึ้นที่นี่</div>'}`;
 
@@ -1254,6 +1305,14 @@ $('#collector-toggle').addEventListener('click', async () => {
 });
 
 $('#agents-body').addEventListener('click', async (e) => {
+  if (e.target.closest('[data-agent-dl]')) {
+    try {
+      await downloadAgent({ key: collector.apiKey, customer: '' });
+    } catch (err) {
+      toast({ title: 'ดาวน์โหลดไม่สำเร็จ', body: err.message, color: 'var(--sev-critical)' });
+    }
+    return;
+  }
   const cp = e.target.closest('[data-copy]');
   if (cp) {
     try {
@@ -1905,8 +1964,12 @@ function renderKeys() {
   const secretBox = sec
     ? `<div class="secret-box"><b>API key ของ ${esc(sec.customer)}</b> — แสดงครั้งเดียว ระบบเก็บไว้แค่ค่า hash (ถ้าทำหาย ให้สร้างใหม่แล้วลบอันเดิม)
         ${copyCmd(sec.key)}
-        <div style="margin-top:8px">ทดสอบบน server ของลูกค้า:</div>${copyCmd(`${agentCmd(url, sec.key)} -Test`)}
-        <div style="margin-top:8px">ติดตั้ง:</div>${copyCmd(`${agentCmd(url, sec.key)} -Install`)}
+        <div class="af-actions"><button type="button" class="btn primary" data-agent-dl="key">⬇ ดาวน์โหลด agent ที่ตั้งค่าแล้วของ ${esc(sec.customer)}</button></div>
+        <div style="margin-top:8px">คัดลอกไฟล์ไปไว้บน server ของลูกค้า แล้วรัน (PowerShell แบบ Administrator) — ทดสอบ:</div>${copyCmd(shortCmd(agentFileName(sec.customer, sec.id), '-Test'))}
+        <div style="margin-top:8px">ติดตั้ง:</div>${copyCmd(shortCmd(agentFileName(sec.customer, sec.id), '-Install'))}
+        <details style="margin-top:8px"><summary class="hint">ใช้ไฟล์เปล่า + คำสั่งเต็มแทน</summary>
+          <div style="margin-top:6px">ทดสอบ:</div>${copyCmd(`${agentCmd(url, sec.key)} -Test`)}
+          <div style="margin-top:6px">ติดตั้ง:</div>${copyCmd(`${agentCmd(url, sec.key)} -Install`)}</details>
         <div class="af-actions"><button type="button" class="btn small" data-key-hide>เก็บแล้ว ซ่อน key</button></div></div>`
     : '';
   const rows = d.keys
@@ -1957,7 +2020,10 @@ $('#keys-body').addEventListener('click', async (e) => {
   const t = e.target;
   const cp = t.closest('[data-copy]');
   try {
-    if (cp) {
+    if (t.closest('[data-agent-dl]')) {
+      const sec = keysState.secret;
+      if (sec) await downloadAgent({ key: sec.key, customer: sec.customer, id: sec.id });
+    } else if (cp) {
       await navigator.clipboard.writeText(cp.dataset.copy).catch(() => toast({ title: 'คัดลอกไม่สำเร็จ', body: 'เลือกข้อความแล้วกด Ctrl+C แทน' }));
       cp.textContent = 'คัดลอกแล้ว ✓';
       setTimeout(() => (cp.textContent = 'คัดลอก'), 1500);
@@ -2129,6 +2195,7 @@ const AUDIT_TH = {
   collector: 'รับข้อมูลจาก server',
   agent_remove: 'ลบ agent',
   key_create: 'สร้าง API key',
+  agent_download: 'ดาวน์โหลด agent (มี key)',
   key_disable: 'ปิด API key',
   key_enable: 'เปิด API key',
   key_delete: 'ลบ API key',

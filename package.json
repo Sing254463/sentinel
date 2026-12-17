@@ -1,7 +1,7 @@
 {
   "name": "sentinel",
   "productName": "Sentinel",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "ระบบตรวจจับ บันทึกประวัติ และแจ้งเตือนการโจมตีเว็บ พร้อมแดชบอร์ดแบบเรียลไทม์",
   "type": "module",
   "private": true,
@@ -17,7 +17,9 @@
     "dist": "npm run icon && electron-builder --win",
     "simulate": "node scripts/simulate.js",
     "simulate:live": "node scripts/simulate.js --live",
-    "user": "node --disable-warning=ExperimentalWarning scripts/user.js"
+    "user": "node --disable-warning=ExperimentalWarning scripts/user.js",
+    "setup:server": "node --disable-warning=ExperimentalWarning scripts/setup-server.mjs",
+    "pack:web": "node scripts/pack-web.mjs"
   },
   "devDependencies": {
     "electron": "^43.8.10",

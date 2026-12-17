@@ -7,7 +7,10 @@
   เชื่อมต่อผ่านอินเทอร์เน็ต: ใช้ -Collector https://... เสมอ (agent เปิด TLS 1.2 ให้เอง)
   ใบรับรองของ Sentinel ต้องเป็นที่เชื่อถือของ server นี้ (CA สาธารณะ / CA ของบริษัท / import เข้า Trusted Root)
 
-  ทดสอบการเชื่อมต่อ:
+  ง่ายที่สุด: ดาวน์โหลด "agent ที่ตั้งค่าแล้ว" จากแดชบอร์ด (ฝังที่อยู่ Sentinel + API key ของลูกค้าไว้ในไฟล์) แล้วรันแค่
+    powershell -ExecutionPolicy Bypass -File .\sentinel-agent-<ลูกค้า>.ps1 -Install
+
+  ใช้ไฟล์เปล่า (เช่น เก็บไว้ใน repo) — ทดสอบการเชื่อมต่อ:
     powershell -ExecutionPolicy Bypass -File .\sentinel-agent.ps1 -Collector http://<IP เครื่องคุณ>:9100 -ApiKey <KEY> -Test
 
   รันดูหน้าจอ (กด Ctrl+C เพื่อหยุด):
@@ -50,7 +53,15 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '1.3.0'
+$AgentVersion = '1.4.0'
+
+# ---- ค่าที่ฝังมาจากแดชบอร์ด (ปุ่ม "ดาวน์โหลด agent ที่ตั้งค่าแล้ว") ----
+# ไฟล์ที่มีค่าตรงนี้ = มี API key อยู่ข้างใน: ถือเป็นความลับ ห้ามใส่ใน Git / ห้ามส่งต่อ · ลบทิ้งได้หลัง -Install
+# ไฟล์เปล่า (ค่าว่าง) ใส่ใน repo ได้ แล้วระบุ -Collector / -ApiKey ตอนติดตั้ง
+$EmbeddedCollector = ''
+$EmbeddedApiKey = ''
+$EmbeddedFor = ''
+# ---- จบส่วนที่ฝัง ----
 # บังคับเปิด TLS 1.2 — PowerShell 5.1 บน Windows Server 2012/2016 ใช้ TLS 1.0 เป็นค่าเริ่มต้น จึงต่อ HTTPS ของ Sentinel (TLS 1.2+) ไม่ได้
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
 $TaskName = 'SentinelAgent'
@@ -98,6 +109,10 @@ if (Test-Path $ConfigFile) {
   $obj = Get-Content $ConfigFile -Raw | ConvertFrom-Json
   foreach ($p in $obj.PSObject.Properties) { $saved[$p.Name] = $p.Value }
 }
+# ลำดับ: พารามิเตอร์ > ค่าที่ฝังในไฟล์ (ดาวน์โหลดใหม่ = เปลี่ยน key/ที่อยู่ได้) > config ที่ติดตั้งไว้
+$FromEmbedded = $false
+if (-not $Collector -and $EmbeddedCollector) { $Collector = $EmbeddedCollector; $FromEmbedded = $true }
+if (-not $ApiKey -and $EmbeddedApiKey) { $ApiKey = $EmbeddedApiKey; $FromEmbedded = $true }
 if (-not $Collector) { $Collector = $saved['Collector'] }
 if (-not $ApiKey) { $ApiKey = $saved['ApiKey'] }
 if (-not $LogDir) { $LogDir = $saved['LogDir'] }
@@ -111,7 +126,7 @@ if (-not $PSBoundParameters.ContainsKey('NoEventLog')) { $NoEventLog = [bool]$sa
 if ($WebRoot) { $WebRoot = @($WebRoot | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
 
 if (-not $Collector -or -not $ApiKey) {
-  Write-Host 'Missing -Collector and/or -ApiKey. Copy the command from the Sentinel dashboard ("Connect a server").' -ForegroundColor Yellow
+  Write-Host 'Missing -Collector and/or -ApiKey. Download the pre-configured agent from the Sentinel dashboard ("Connect a server"), or copy the full command from there.' -ForegroundColor Yellow
   exit 1
 }
 $Collector = $Collector.TrimEnd('/')
@@ -237,6 +252,12 @@ if ($Install) {
   Write-Host "Installed and started scheduled task '$TaskName' (runs at startup as SYSTEM)." -ForegroundColor Green
   Write-Host "Agent files: $DataDir  (outside the web folder - safe from deploys)"
   Write-Host "Agent log:   $AgentLog"
+  # ไฟล์ที่ดาวน์โหลดมามี API key ฝังอยู่ — ติดตั้งแล้วไม่ต้องเก็บไว้ (สำเนาที่ ProgramData จำกัดสิทธิ์ไว้แล้ว)
+  if ($EmbeddedApiKey -and [IO.Path]::GetFullPath($ScriptPath) -ne [IO.Path]::GetFullPath($InstalledScript)) {
+    Write-Host ''
+    Write-Host "You can now delete $ScriptPath - it contains the API key." -ForegroundColor Yellow
+    Write-Host '(The installed copy in ProgramData is readable only by Administrators and SYSTEM.)'
+  }
   return
 }
 
@@ -246,6 +267,7 @@ if ($Test) {
   try {
     $r = Send-Json '/api/agent/heartbeat' @{ agent = $AgentInfo; status = @{ logDir = $dir; file = ''; backlogBytes = 0 } }
     Write-Host "OK - Sentinel answered (agent name: $($r.name)). Log folder: $dir" -ForegroundColor Green
+    if ($FromEmbedded) { Write-Host ("Settings: embedded in this file" + $(if ($EmbeddedFor) { " (for $EmbeddedFor)" } else { '' })) }
     if ($Collector -like 'https://*') { Write-Host 'Connection: HTTPS (encrypted)' } else { Write-TransportWarning }
     $roots = @(Resolve-WebRoots)
     if ($NoFim) { Write-Host 'File monitoring (FIM): off (-NoFim)' }

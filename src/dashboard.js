@@ -392,6 +392,12 @@ async function route(req, res) {
     A('key_create', { target: k.customer, detail: `${k.prefix}… ${k.label}`.trim() });
     return json(res, 200, k); // key เต็มแสดงครั้งเดียว — ระบบเก็บแค่ hash
   }
+  // ไฟล์ agent ที่ฝัง key ถูกสร้างในเบราว์เซอร์ (server ไม่มี key เต็ม) — ตรงนี้แค่บันทึกว่าใครดาวน์โหลดของลูกค้าไหน
+  if (p === '/api/keys/download' && req.method === 'POST') {
+    const { customer } = await readJson(req, 4096);
+    A('agent_download', { target: String(customer || '').slice(0, 40) || 'key กลาง', detail: 'ดาวน์โหลด agent ที่ฝัง API key' });
+    return json(res, 200, { ok: true });
+  }
   if (p === '/api/keys/shared' && req.method === 'POST') {
     const { enabled } = await readJson(req, 4096);
     updateConfig(['ingest', 'sharedKey'], Boolean(enabled));

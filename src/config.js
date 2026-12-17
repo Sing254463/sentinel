@@ -108,8 +108,11 @@ function merge(base, over) {
   return out;
 }
 
+// ตัด BOM ออก — ไฟล์ที่แก้ด้วย Windows PowerShell / Notepad รุ่นเก่ามักมี BOM ซึ่ง JSON.parse ไม่รับ
+const readText = (f) => fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, '');
+
 function readUser() {
-  return fs.existsSync(CONFIG_FILE) ? JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')) : {};
+  return fs.existsSync(CONFIG_FILE) ? JSON.parse(readText(CONFIG_FILE)) : {};
 }
 
 /**
@@ -140,7 +143,7 @@ function load() {
   let user = {};
   if (fs.existsSync(file)) {
     try {
-      user = JSON.parse(fs.readFileSync(file, 'utf8'));
+      user = JSON.parse(readText(file));
     } catch (err) {
       console.error(`[config] อ่านไฟล์ ${file} ไม่ได้: ${err.message}`);
       process.exit(1);

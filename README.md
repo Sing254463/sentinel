@@ -14,6 +14,15 @@
 
 > 📄 ดูสิ่งที่เปลี่ยนในแต่ละรุ่นได้ที่ [CHANGELOG.md](CHANGELOG.md)
 
+### ดาวน์โหลด — เลือกแบบที่ตรงกับการใช้งาน
+ที่หน้า [Releases](https://github.com/Sing254463/sentinel/releases) มีไฟล์ให้เลือก:
+
+| ไฟล์ | ใช้เมื่อ |
+|---|---|
+| **`Sentinel-Web-<เวอร์ชัน>.zip`** | ติดตั้งบน **server กลางของบริษัท** ให้ทีม IT/Dev หลายคนเข้าดูผ่านเบราว์เซอร์ และรับข้อมูลจาก agent บน server ลูกค้า — มี login, บทบาท, HTTPS → [วิธีติดตั้ง](#ติดตั้งเวอร์ชัน-web-บน-server-กลาง) |
+| **`Sentinel-<เวอร์ชัน>-portable.exe`** | ใช้**คนเดียว**บนเครื่องตัวเอง — เฝ้า server ส่วนตัว, ลองระบบ, ทดสอบ · ดับเบิลคลิกเปิดได้เลย ไม่มี login |
+| `sentinel-agent.ps1` | ไฟล์ agent เปล่า (ไม่มี key) — ปกติ**ไม่ต้องโหลดจากตรงนี้** ให้กด "ดาวน์โหลด agent ที่ตั้งค่าแล้ว" ในแดชบอร์ดแทน |
+
 ไม่มี dependency ภายนอก ต้องการแค่ **Node.js 22.13 ขึ้นไป** (ใช้ `node:sqlite` ที่มีในตัว)
 
 ```
@@ -84,7 +93,7 @@ npm run dist         # สร้างไอคอน แล้ว build ด้�
 
 ## เวอร์ชัน Web (โหมด server) — ให้ทีมหลายคนเข้าดูผ่านเบราว์เซอร์
 
-ใช้โค้ดชุดเดียวกับแอป desktop แต่รันบน **server กลาง 1 เครื่อง** ด้วย `npm start` แล้วให้ทีมเปิดผ่านเบราว์เซอร์
+ใช้โค้ดชุดเดียวกับแอป desktop แต่รันบน **server กลาง 1 เครื่อง** แล้วให้ทีมเปิดผ่านเบราว์เซอร์
 
 | | แอป Desktop (.exe) | เวอร์ชัน Web (โหมด server) |
 |---|---|---|
@@ -93,8 +102,29 @@ npm run dist         # สร้างไอคอน แล้ว build ด้�
 | บันทึกว่าใครทำอะไร | — | ✅ audit log |
 | HTTPS | ไม่จำเป็น (127.0.0.1) | ✅ บังคับ |
 
-### เปิดโหมด server
-แก้ `config.json` บน server กลาง:
+### ติดตั้งเวอร์ชัน Web บน server กลาง
+ต้องมี: Windows Server (หรือ Windows 10+), **Node.js 22.13+** ([nodejs.org](https://nodejs.org) รุ่น LTS) และ**ใบรับรอง HTTPS** ของชื่อโดเมน server นี้
+
+1. ดาวน์โหลด `Sentinel-Web-<เวอร์ชัน>.zip` แตกไว้ที่ เช่น `C:\Sentinel`
+2. เปิด PowerShell แบบ **Administrator** ในโฟลเดอร์นั้น แล้วรันแบบใดแบบหนึ่ง:
+
+```powershell
+# ใบรับรอง .pfx (export จาก IIS / Windows) — จะถามรหัสผ่านของไฟล์
+powershell -ExecutionPolicy Bypass -File .\server\install-server.ps1 -PfxFile C:\certs\sentinel.pfx -PublicUrl https://sentinel.example.com:9100
+# ใบรับรอง PEM (เช่น Let's Encrypt)
+powershell -ExecutionPolicy Bypass -File .\server\install-server.ps1 -CertFile C:\certs\fullchain.pem -KeyFile C:\certs\privkey.pem -PublicUrl https://sentinel.example.com:9100
+# มี IIS / Nginx ทำ HTTPS อยู่ข้างหน้าแล้ว
+powershell -ExecutionPolicy Bypass -File .\server\install-server.ps1 -BehindProxy
+```
+
+ตัวติดตั้งจะ: ตรวจรุ่น Node และใบรับรอง → ตั้งค่าโหมด server ใน `config.json` → จำกัดสิทธิ์ `config.json` และ `data\` ให้เฉพาะ Administrators/SYSTEM → เปิด Windows Firewall พอร์ต 9000 (แดชบอร์ด) และ 9100 (agent) → ตั้งให้ Sentinel เริ่มเองตอนเปิดเครื่อง (Task Scheduler, รีสตาร์ตเองถ้าหลุด) → แสดง **รหัส admin ครั้งแรก**
+
+- `-PublicUrl` = ที่อยู่ที่ agent บน server ลูกค้าใช้ส่งข้อมูลกลับมา — ฝังลงในไฟล์ agent ที่ดาวน์โหลดจากแดชบอร์ด
+- เปลี่ยนพอร์ตได้ด้วย `-Port` / `-CollectorPort` · log อยู่ที่ `data\sentinel.log` · ถอนการติดตั้ง: `-Uninstall` (เก็บข้อมูลและ config ไว้)
+- อัปเดตรุ่น: แตก zip ใหม่ทับโฟลเดอร์เดิม (`config.json` และ `data\` ไม่อยู่ใน zip จึงไม่ถูกทับ) แล้วสั่ง `Restart-ScheduledTask "Sentinel Server"` หรือรีสตาร์ตเครื่อง
+
+### ตั้งค่าเอง (แทนตัวติดตั้ง)
+`npm run setup:server -- --pfx C:\certs\sentinel.pfx --pfx-pass "..." --public-url https://sentinel.example.com:9100` ตั้งค่าให้เหมือนตัวติดตั้ง (แต่ไม่ตั้ง firewall / Task Scheduler) หรือแก้ `config.json` เอง:
 
 ```jsonc
 {
@@ -110,7 +140,7 @@ npm run dist         # สร้างไอคอน แล้ว build ด้�
 
 - **ต้องมี HTTPS** — ถ้าแดชบอร์ดเปิดให้เครื่องอื่นเข้าแต่ไม่มีใบรับรอง Sentinel จะไม่ยอมเริ่ม (กันรหัสผ่านวิ่งผ่านเครือข่ายแบบอ่านได้) · ใบรับรองใช้กับทั้งแดชบอร์ดและพอร์ตรับข้อมูลจาก agent · รับเฉพาะ TLS 1.2 ขึ้นไป
 - **มี reverse proxy อยู่แล้ว** (IIS / Nginx / Caddy ทำ HTTPS ให้): ตั้ง `server.behindProxy = true` และ `dashboard.host = "127.0.0.1"` — Sentinel จะอ่าน IP ผู้ใช้จาก `X-Forwarded-For` ที่ proxy เติมให้
-- `collector.publicUrl` = ที่อยู่ที่ agent บน server ลูกค้าใช้ส่งข้อมูลกลับมา (แดชบอร์ดใช้สร้างคำสั่งติดตั้ง)
+- `collector.publicUrl` = ที่อยู่ที่ agent บน server ลูกค้าใช้ส่งข้อมูลกลับมา (ฝังในไฟล์ agent ที่ดาวน์โหลดจากแดชบอร์ด)
 - แอป desktop ไม่ใช้โหมดนี้แม้ตั้งไว้ใน config (ใช้คนเดียว ไม่มี login)
 
 ### admin คนแรก
@@ -146,7 +176,9 @@ npm run user -- disable somchai.it
 ```
 
 ### API key แยกต่อลูกค้า
-การ์ด **"เชื่อมต่อ Server (Agent)"** → **API key ของลูกค้า** → ใส่ชื่อลูกค้า → **สร้าง key** — ได้ key พร้อมคำสั่ง `-Test` / `-Install` ที่ใส่ key นั้นให้แล้ว
+การ์ด **"เชื่อมต่อ Server (Agent)"** → **API key ของลูกค้า** → ใส่ชื่อลูกค้า → **สร้าง key** → กด **⬇ ดาวน์โหลด agent ที่ตั้งค่าแล้ว** — ได้ไฟล์ เช่น `sentinel-agent-acme.ps1` ที่ฝังที่อยู่ของ Sentinel และ key ของลูกค้ารายนั้นไว้แล้ว เอาไปวางบน server ลูกค้าแล้วรันแค่ `-Install`
+- ⚠️ **ไฟล์ที่ดาวน์โหลดมี API key** — ห้ามใส่ใน Git / ห้ามส่งต่อ · ติดตั้งเสร็จลบทิ้งได้ (agent เก็บสำเนาไว้ที่ `C:\ProgramData\SentinelAgent\` ที่จำกัดสิทธิ์แล้ว) · ไฟล์ถูกสร้างในเบราว์เซอร์ของคนที่กด (server ไม่มี key เต็ม) ต้องมีสิทธิ์จัดการ agent (Admin/IT) และทุกครั้งที่ดาวน์โหลดถูกบันทึกใน audit log
+- ทำไฟล์หายหลังซ่อน key ไปแล้ว → สร้าง key ใหม่แล้วลบอันเดิม (ระบบไม่เก็บ key เต็ม)
 - ข้อมูลที่ส่งมาด้วย key ของลูกค้าจะติดชื่อลูกค้า เช่น agent `บริษัท ก/WEB01`, แหล่งข้อมูล `agent:บริษัท ก/WEB01` — ยึดตาม key ไม่ใช่ชื่อที่ agent บอกมาเอง (ปลอมไม่ได้) เครื่องชื่อซ้ำกันของคนละลูกค้าจึงไม่ปนกัน
 - key หลุด → **ปิด** หรือ **ลบ** เฉพาะ key ของลูกค้ารายนั้น ลูกค้ารายอื่นไม่กระทบ
 - ระบบเก็บแค่ hash ของ key — แสดง key เต็มครั้งเดียวตอนสร้าง
@@ -286,9 +318,9 @@ Sentinel ดาวน์โหลด [CISA Known Exploited Vulnerabilities](http
 ```
 
 1. เปิดแอป Sentinel → การ์ด **"เชื่อมต่อ Server (Agent)"** (ล่างสุดของแดชบอร์ด หรือคลิกขวาที่ไอคอนโล่) → **เปิดรับข้อมูลจาก server**
-2. ดาวน์โหลด `sentinel-agent.ps1` แล้วคัดลอกไปไว้บน server
-3. คัดลอกคำสั่ง `-Test` จากแดชบอร์ดไปรันบน server (PowerShell แบบ Administrator) → ต้องขึ้น `OK - Sentinel answered`
-4. คัดลอกคำสั่ง `-Install` ไปรัน → agent จะทำงานเบื้องหลังและเริ่มเองเมื่อ server รีสตาร์ต
+2. กด **⬇ ดาวน์โหลด agent ที่ตั้งค่าแล้ว** (ฝังที่อยู่ของ Sentinel + API key ไว้ในไฟล์แล้ว) แล้วคัดลอกไปไว้บน server
+3. บน server (PowerShell แบบ Administrator): `powershell -ExecutionPolicy Bypass -File .\sentinel-agent.ps1 -Test` → ต้องขึ้น `OK - Sentinel answered`
+4. `... -Install` → agent จะทำงานเบื้องหลังและเริ่มเองเมื่อ server รีสตาร์ต แล้วลบไฟล์ที่ดาวน์โหลดมาทิ้งได้
 
 รายละเอียด
 - agent เป็นไฟล์ PowerShell ไฟล์เดียว ใช้ได้กับ Windows Server ทุกรุ่นที่มี PowerShell 5.1 ไม่ต้องติดตั้ง Node
@@ -298,9 +330,9 @@ Sentinel ดาวน์โหลด [CISA Known Exploited Vulnerabilities](http
 - เลิกใช้แล้ว ให้รัน `-Uninstall` บน server ด้วย ไม่งั้น agent จะพยายามส่งต่อไปเรื่อยๆ (เบามาก แต่ไม่มีประโยชน์)
 - ถ้า agent เงียบเกิน 3 นาที เครื่องคุณจะแจ้งเตือน "ขาดการติดต่อ"
 - เครื่องคุณเปิดพอร์ต 9100 เพื่อรับข้อมูลเท่านั้น (ต้องมี API key) แดชบอร์ดยังดูได้เฉพาะเครื่องคุณ
-- **ใส่ไว้ใน repo ของเว็บได้** (เช่น `tools\sentinel-agent\sentinel-agent.ps1`) ให้ GitLab deploy ไปพร้อมเว็บ — **ห้ามใส่ใน `public\`** (Next.js เปิดให้ดาวน์โหลดได้)
-  ตอน `-Install` agent จะคัดลอกตัวเองไปไว้ที่ `C:\ProgramData\SentinelAgent\` และเก็บ config/API key/state/log ไว้ที่นั่น (จำกัดสิทธิ์ให้ Administrators/SYSTEM) — ไม่มีความลับใน Git และการ deploy ทับโฟลเดอร์เว็บไม่กระทบ agent
-- อัปเดต agent: รัน `-Install` ซ้ำจากไฟล์เวอร์ชันใหม่ (ใช้ค่าเดิม ไม่ต้องใส่ key ซ้ำ)
+- **ไฟล์ที่ตั้งค่าแล้ว (มี key) ห้ามใส่ใน Git** · ถ้าอยากให้ agent อยู่ใน repo ของเว็บ (เช่น `tools\sentinel-agent\`) ให้ใช้**ไฟล์เปล่า** (ในแดชบอร์ด: "ใช้ไฟล์เปล่า") แล้วใส่ `-Collector` / `-ApiKey` ตอน `-Install` — **ห้ามใส่ใน `public\`** (Next.js เปิดให้ดาวน์โหลดได้)
+  ตอน `-Install` agent จะคัดลอกตัวเองไปไว้ที่ `C:\ProgramData\SentinelAgent\` และเก็บ config/API key/state/log ไว้ที่นั่น (จำกัดสิทธิ์ให้ Administrators/SYSTEM) — การ deploy ทับโฟลเดอร์เว็บไม่กระทบ agent
+- อัปเดต agent: รัน `-Install` ซ้ำจากไฟล์เวอร์ชันใหม่ — ไฟล์เปล่าใช้ค่าเดิมที่ติดตั้งไว้ · ไฟล์ที่ตั้งค่าแล้วใช้ค่าที่ฝังมา (ดาวน์โหลดใหม่ = เปลี่ยนที่อยู่/key ได้ในตัว)
 - ถอนการติดตั้ง: `powershell -ExecutionPolicy Bypass -File .\sentinel-agent.ps1 -Uninstall` (ลบ task และโฟลเดอร์ ProgramData ให้)
 - ต้องมี **PowerShell 5.1** (มีในตัว Windows Server 2016 ขึ้นไป · Server 2012/2012 R2 ติดตั้ง WMF 5.1 เพิ่ม)
 - **ส่งผ่านอินเทอร์เน็ต (server ลูกค้าอยู่นอกบริษัท) ต้องใช้ HTTPS** — ตั้ง `tls` ใน config (ดู [เวอร์ชัน Web](#เวอร์ชัน-web-โหมด-server--ให้ทีมหลายคนเข้าดูผ่านเบราว์เซอร์)) แล้วใช้ `-Collector https://...` · agent 1.3 เปิด TLS 1.2 ให้เอง (Windows Server 2012/2016 ใช้ TLS 1.0 เป็นค่าเริ่มต้น) และเตือนถ้าส่งแบบ `http://` ออกนอกวง LAN
@@ -470,6 +502,9 @@ fetch('http://127.0.0.1:9000/api/ingest', {
 | `scripts/make-icon.mjs` | สร้างไอคอนแอป (ไม่ใช้ library ภายนอก) |
 | `scripts/simulate.js` | ตัวจำลองการโจมตีสำหรับทดสอบบนเครื่องตัวเอง |
 | `scripts/user.js` | จัดการผู้ใช้ของโหมด server จาก command line (`npm run user`) |
+| `scripts/setup-server.mjs` | ตั้งค่าโหมด server ใน config.json + ตรวจใบรับรอง (`npm run setup:server`) |
+| `scripts/pack-web.mjs` | สร้าง `dist/Sentinel-Web-<เวอร์ชัน>.zip` (`npm run pack:web`) — ใส่เฉพาะไฟล์ใน git |
+| `server/install-server.ps1` | ตัวติดตั้งเวอร์ชัน Web บน Windows Server (firewall, Task Scheduler, จำกัดสิทธิ์ไฟล์) |
 
 ## สิ่งที่ยังไม่รองรับ / ไอเดียต่อยอด
 
