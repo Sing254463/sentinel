@@ -21,6 +21,9 @@ const AGENT_TYPES = new Set([
   'win_defender_off',
   'win_malware',
   'win_ps_suspicious',
+  'ransom_shadow',
+  'ransom_files',
+  'ransom_note',
 ]);
 // การโจมตีเว็บที่อาจนำไปสู่การวางไฟล์บน server
 const ATTACK_TYPES = ['sqli', 'nosqli', 'cmd_injection', 'rce', 'log4shell', 'ssti', 'deserialization', 'json_nesting', 'exploit_probe', 'path_traversal', 'powershell', 'xxe', 'ssrf', 'nextjs_bypass'];

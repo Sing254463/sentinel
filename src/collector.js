@@ -6,7 +6,7 @@ import { createWebServer, tlsEnabled } from './tls.js';
 import { resolveKey } from './apikeys.js';
 import { bus } from './bus.js';
 import { ingestLines } from './logwatch.js';
-import { touchAgent } from './agents.js';
+import { agentBye, setListening, touchAgent } from './agents.js';
 import { ingestOne } from './dashboard.js';
 import { ingestAgentEvents } from './hostwatch.js';
 import { cleanSoftware, softwareChanged } from './inventory.js';
@@ -62,6 +62,9 @@ async function route(req, res) {
     if (software) softwareChanged();
     return json(res, 200, { ok: true, name: a.name, customer, serverTime: Date.now() });
   }
+
+  // กำลังถูกถอนการติดตั้ง (agent 1.7+)
+  if (url.pathname === '/api/agent/bye') return json(res, 200, { ok: agentBye(body.agent, ip, { customer, by: body.by }) });
 
   if (url.pathname === '/api/agent/logs') {
     const lines = Array.isArray(body.lines) ? body.lines.slice(0, 5000) : body.lines ? [body.lines] : [];
@@ -133,6 +136,7 @@ export function startCollector() {
       resolve(collectorStatus());
     });
     server.listen(config.collector.port, config.collector.host, () => {
+      setListening(true);
       console.log(`[collector] รอรับข้อมูลจาก agent ที่พอร์ต ${config.collector.port}`);
       resolve(collectorStatus());
     });
@@ -143,6 +147,7 @@ export async function setCollectorEnabled(enabled) {
   updateConfig(['collector', 'enabled'], Boolean(enabled));
   if (enabled) await startCollector();
   else if (server) {
+    setListening(false);
     await new Promise((r) => server.close(r));
     server = null;
   }

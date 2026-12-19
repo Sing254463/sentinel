@@ -31,6 +31,10 @@
     ส่งเฉพาะ event สำคัญ ไม่ส่งทั้ง log · ปิดได้ด้วย -NoEventLog
   รุ่นซอฟต์แวร์: Windows, .NET, Node.js ที่อยู่บนเครื่อง (อ่านเลขรุ่นอย่างเดียว ชั่วโมงละครั้ง) เพื่อเตือนเมื่อมีช่องโหว่ร้ายแรง
     ส่งเลขรุ่น, ตำแหน่งไฟล์ node.exe และเลข KB ที่ติดตั้ง · ปิดได้ด้วย -NoInventory
+  สัญญาณเรียกค่าไถ่ (ransomware): สำเนาสำรองของ Windows (shadow copy) หายไป, ไฟล์ในโฟลเดอร์เว็บถูกเข้ารหัสจำนวนมาก,
+    มีไฟล์เรียกค่าไถ่ในโฟลเดอร์เว็บหรือที่รากของไดรฟ์ · ดูอย่างเดียว ไม่วางไฟล์ล่อและไม่หยุดโปรแกรมใด
+    ส่งเฉพาะชื่อไฟล์ที่น่าสงสัย ไม่ส่งเนื้อหา · ปิดได้ด้วย -NoRansom
+  ตอน -Uninstall agent จะบอก Sentinel ว่าถูกถอน พร้อมชื่อบัญชี Windows ที่สั่ง
 
   วางไฟล์นี้ไว้ใน repo ของเว็บได้ (เช่น tools\sentinel-agent\) แต่ห้ามวางใน public\
   -Install จะคัดลอกตัวเองไปไว้ที่ C:\ProgramData\SentinelAgent\ แล้วเก็บ config/API key ไว้ที่นั่น
@@ -48,6 +52,7 @@ param(
   [switch]$NoFim,
   [switch]$NoEventLog,
   [switch]$NoInventory,
+  [switch]$NoRansom,
   [int]$IntervalSec = 5,
   [switch]$FromStart,
   [switch]$Install,
@@ -56,7 +61,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '1.6.0'
+$AgentVersion = '1.7.0'
 
 # ---- ค่าที่ฝังมาจากแดชบอร์ด (ปุ่ม "ดาวน์โหลด agent ที่ตั้งค่าแล้ว") ----
 # ไฟล์ที่มีค่าตรงนี้ = มี API key อยู่ข้างใน: ถือเป็นความลับ ห้ามใส่ใน Git / ห้ามส่งต่อ · ลบทิ้งได้หลัง -Install
@@ -75,6 +80,7 @@ $InstalledScript = Join-Path $DataDir 'sentinel-agent.ps1'
 $ConfigFile = Join-Path $DataDir 'sentinel-agent.config.json'
 $StateFile = Join-Path $DataDir 'sentinel-agent.state.json'
 $FimFile = Join-Path $DataDir 'sentinel-agent.fim.json'
+$RansomFile = Join-Path $DataDir 'sentinel-agent.ransom.json'
 $AgentLog = Join-Path $DataDir 'sentinel-agent.log'
 if (-not (Test-Path $DataDir)) { New-Item -ItemType Directory -Path $DataDir -Force | Out-Null }
 $MaxBatchLines = 500
@@ -98,7 +104,22 @@ function Write-AgentLog([string]$Message, [string]$Level = 'INFO') {
 }
 
 # ---------- uninstall ----------
+# บอก Sentinel ว่าเครื่องนี้ถูกถอนแล้ว — ไม่งั้นคนที่ยึดเครื่องได้ถอน agent เงียบ ๆ กว่าจะรู้ก็ตอนขาดการติดต่อ
+# ส่งไม่ได้ก็ถอนต่อ (Sentinel จะแจ้งว่า "เงียบ" แทน)
+function Send-Goodbye($cfg) {
+  if (-not $cfg -or -not $cfg.Collector -or -not $cfg.ApiKey) { return }
+  try {
+    $n = if ($cfg.Name) { [string]$cfg.Name } else { $env:COMPUTERNAME }
+    $body = @{ agent = @{ name = $n; host = $env:COMPUTERNAME; version = $AgentVersion }; by = "$env:USERDOMAIN\$env:USERNAME" } | ConvertTo-Json -Compress
+    $null = Invoke-RestMethod -Method Post -Uri (([string]$cfg.Collector).TrimEnd('/') + '/api/agent/bye') -Body ([Text.Encoding]::UTF8.GetBytes($body)) `
+      -ContentType 'application/json; charset=utf-8' -Headers @{ 'x-api-key' = [string]$cfg.ApiKey } -TimeoutSec 10
+    Write-Host 'Sentinel has been told that this agent was removed.'
+  } catch { Write-Host "Could not tell Sentinel about the removal ($($_.Exception.Message)) - remove this server from the dashboard yourself." -ForegroundColor Yellow }
+}
+
 if ($Uninstall) {
+  $oldCfg = $null
+  try { $oldCfg = Get-Content $ConfigFile -Raw -ErrorAction Stop | ConvertFrom-Json } catch { }
   $t = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
   if ($t) {
     Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
@@ -107,6 +128,7 @@ if ($Uninstall) {
   } else {
     Write-Host "Scheduled task '$TaskName' not found."
   }
+  Send-Goodbye $oldCfg
   if (Test-Path $DataDir) {
     try { Set-DataDirAcl } catch { }  # ไฟล์จากรุ่นเก่าอาจถูกล็อกจนลบไม่ได้
     Remove-Item -Path $DataDir -Recurse -Force -ErrorAction SilentlyContinue
@@ -140,6 +162,7 @@ if (-not $WebRoot -and $saved['WebRoot'] -and -not $siteChanged) { $WebRoot = @(
 if (-not $PSBoundParameters.ContainsKey('NoFim')) { $NoFim = [bool]$saved['NoFim'] }
 if (-not $PSBoundParameters.ContainsKey('NoEventLog')) { $NoEventLog = [bool]$saved['NoEventLog'] }
 if (-not $PSBoundParameters.ContainsKey('NoInventory')) { $NoInventory = [bool]$saved['NoInventory'] }
+if (-not $PSBoundParameters.ContainsKey('NoRansom')) { $NoRansom = [bool]$saved['NoRansom'] }
 # รับ -WebRoot "a,b" จาก command line ของ scheduled task ได้ด้วย
 if ($WebRoot) { $WebRoot = @($WebRoot | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
 
@@ -322,12 +345,14 @@ if ($Install) {
   if ([IO.Path]::GetFullPath($ScriptPath) -ne [IO.Path]::GetFullPath($InstalledScript)) {
     Copy-Item -Path $ScriptPath -Destination $InstalledScript -Force
   }
-  @{ Collector = $Collector; ApiKey = $ApiKey; LogDir = $dir; Site = $Site; Name = $Name; WebRoot = @($WebRoot); NoFim = [bool]$NoFim; NoEventLog = [bool]$NoEventLog; NoInventory = [bool]$NoInventory } | ConvertTo-Json | Set-Content -Path $ConfigFile -Encoding UTF8
+  @{ Collector = $Collector; ApiKey = $ApiKey; LogDir = $dir; Site = $Site; Name = $Name; WebRoot = @($WebRoot); NoFim = [bool]$NoFim; NoEventLog = [bool]$NoEventLog; NoInventory = [bool]$NoInventory; NoRansom = [bool]$NoRansom } | ConvertTo-Json | Set-Content -Path $ConfigFile -Encoding UTF8
   $roots = @(Resolve-WebRoots)
   if ($NoFim) { Write-Host 'File monitoring (FIM): off (-NoFim)' }
   elseif ($roots.Count) { Write-Host ("File monitoring (FIM): " + (($roots | ForEach-Object { $_.Path }) -join ', ')) }
   else { Write-Host 'File monitoring (FIM): web folder not found - add -WebRoot "<folder>" to enable it' -ForegroundColor Yellow }
   Write-Host ("Windows Event Log: " + $(if ($NoEventLog) { 'off (-NoEventLog)' } else { 'on' }))
+  Write-Host ("Ransomware signals: " + $(if ($NoRansom) { 'off (-NoRansom)' } else { 'on' }))
+  if ($NoFim -or $NoEventLog -or $NoRansom -or $NoInventory) { Write-Host 'To turn an "off" item back on: run -Uninstall, then install again without that option.' }
   Write-SoftwareSummary (Get-Software $roots)
   # จำกัดสิทธิ์ทั้งโฟลเดอร์ (มี API key) ให้เฉพาะ Administrators และ SYSTEM
   try { Set-DataDirAcl } catch { }
@@ -367,6 +392,7 @@ if ($Test) {
     if ($NoFim) { Write-Host 'File monitoring (FIM): off (-NoFim)' }
     elseif ($roots.Count) { Write-Host ("File monitoring (FIM): " + (($roots | ForEach-Object { '{0} -> {1}' -f $_.Path, $_.Url }) -join ', ')) }
     else { Write-Host 'File monitoring (FIM): web folder not found - add -WebRoot "<folder>" to enable it' -ForegroundColor Yellow }
+    Write-Host ("Ransomware signals: " + $(if ($NoRansom) { 'off (-NoRansom)' } else { 'on' }))
     Write-SoftwareSummary (Get-Software $roots)
   } catch {
     if ($_.Exception.Message -match '\(401\)') {
@@ -475,8 +501,41 @@ $ShellPatterns = @(
   @{ n = 'JSP Runtime.exec'; re = '(?i)Runtime\s*\.\s*getRuntime\s*\(\s*\)\s*\.\s*exec' }
 )
 
+# ======================================================================
+#  สัญญาณเรียกค่าไถ่ (ransomware)
+# ======================================================================
+# นับไฟล์ระหว่างที่ FIM เดินดูโฟลเดอร์เว็บอยู่แล้ว (ไม่เดินซ้ำ): ransomware เปลี่ยนนามสกุลไฟล์เดิม -> ไฟล์นามสกุลที่รู้จักหายไป
+# พร้อมกับมีไฟล์นามสกุลแปลกที่เนื้อหาอ่านไม่ออกโผล่ขึ้นมาจำนวนมาก · deploy หรืออัปโหลดปกติไม่เกิดสามอย่างนี้พร้อมกัน
+$KnownExt = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+('aspx ashx asmx asax ascx asp asa cer cshtml vbhtml svc soap rem php phtml jsp jspx exe ps1 bat cmd vbs hta scr config dll pdb xml json js mjs cjs css map html htm txt md csv tsv log ini cfg conf yml yaml toml env lock ' +
+ 'scss sass less ts tsx jsx vue svelte cs vb cpp c h py rb java go sql resx edmx tt sln csproj vbproj user master sitemap skin browser rdlc rpt resources ' +
+ 'png jpg jpeg gif bmp ico svg webp avif tif tiff psd ai eps heic woff woff2 ttf otf eot mp3 mp4 m4a m4v mov avi wmv webm wav ogg flac ' +
+ 'pdf doc docx docm dot dotx xls xlsx xlsm xlsb ppt pptx pptm rtf odt ods odp vsd vsdx msg eml pst one zip rar 7z gz br tgz tar bz2 xz zst cab iso msi nupkg jar war apk ipa ' +
+ 'bak old orig tmp temp swp part crdownload download mdf ldf ndf mdb accdb db sqlite sqlite3 dbf dat bin data pack idx wasm node p7b p12 pfx crt pem key pgp gpg asc sig twig hbs ejs liquid snap flow example sample dist template manifest webmanifest appcache rss atom xsl xslt xsd wsdl disco glb gltf obj stl lnk url').Split(' ') | ForEach-Object { if ($_) { $null = $KnownExt.Add('.' + $_) } }
+$NoteRe = New-Object regex ('^(?:.{0,40}?(?:how[ _.\-]*to[ _.\-]*(?:back|decrypt|recover|restore|unlock)|(?:decrypt|recover|restore|unlock)[ _.\-]*(?:your|my|all|the|ur)?[ _.\-]*(?:files?|data)|files?[ _.\-]*(?:encrypted|decrypt)|' +
+  '(?:decrypt|decryption|ransom)[ _.\-]*(?:instructions?|info|note|manual|readme|help|guide)|(?:read[ _.\-]*me|help)[ _.\-]*(?:to[ _.\-]*)?(?:decrypt|recover|restore|unlock)|your[ _.\-]*files).{0,40}|(?=[a-z]*\d)[a-z0-9]{9}\.readme)\.(?:txt|html?|hta|rtf|url|bmp|png|jpe?g)$'), 'IgnoreCase, Compiled, CultureInvariant'
+$RansomMinFiles = 20
+$RansomAnchorMin = 60      # เทียบกับจำนวนไฟล์เมื่อไม่เกิน 1 ชั่วโมงก่อน (จับตัวที่เข้ารหัสช้า ๆ ได้ด้วย)
+$ShadowEverySec = 120
+$walk = @{ known = 0; unknown = @{}; samples = @{}; notes = @() }
+
+# เนื้อไฟล์กระจายเท่ากันทุกค่า (เข้ารหัส/บีบอัด) หรือไม่ — อ่านแค่ 4 KB แรก
+function Test-Scrambled([string]$path) {
+  try {
+    $fs = Open-Shared $path
+    try { $buf = New-Object byte[] 4096; $n = $fs.Read($buf, 0, 4096) } finally { $fs.Dispose() }
+  } catch { return $false }
+  if ($n -lt 256) { return $false }
+  $cnt = New-Object int[] 256
+  for ($i = 0; $i -lt $n; $i++) { $cnt[$buf[$i]]++ }
+  $e = 0.0
+  foreach ($c in $cnt) { if ($c) { $q = $c / $n; $e -= $q * [Math]::Log($q, 2) } }
+  return $e -gt 7.0
+}
+
 function Get-FimSnapshot($roots) {
   $snap = @{}
+  $walk.known = 0; $walk.unknown = @{}; $walk.samples = @{}; $walk.notes = @()
   $count = 0
   foreach ($root in $roots) {
     $stack = New-Object System.Collections.Generic.Stack[string]
@@ -486,6 +545,14 @@ function Get-FimSnapshot($roots) {
       try {
         foreach ($f in [IO.Directory]::EnumerateFiles($d)) {
           $ext = [IO.Path]::GetExtension($f).ToLowerInvariant()
+          if (-not $NoRansom) {
+            if ($KnownExt.Contains($ext)) { $walk.known++ }
+            elseif ($ext) {
+              $walk.unknown[$ext] = 1 + [int]$walk.unknown[$ext]
+              if ($walk.unknown[$ext] -le 3 -and $walk.unknown.Count -le 500) { $walk.samples[$ext] = @($walk.samples[$ext] | Where-Object { $_ }) + $f }
+            }
+            if ($NoteRe.IsMatch([IO.Path]::GetFileName($f)) -and $walk.notes.Count -lt 500) { $walk.notes += $f }
+          }
           if ($FimExt -notcontains $ext) { continue }
           $fi = New-Object IO.FileInfo($f)
           $snap[$f] = @{ s = $fi.Length; t = $fi.LastWriteTimeUtc.Ticks; root = $root.Path; url = $root.Url }
@@ -601,7 +668,7 @@ function Invoke-FimScan($roots) {
     # เก็บ hash ไว้ตั้งแต่แรก -> ไฟล์ที่เวลาเปลี่ยนแต่เนื้อเหมือนเดิม (copy ทับ/touch) จะไม่ถูกแจ้ง
     foreach ($k in @($snap.Keys)) { if ($snap[$k].s -le 20MB) { $snap[$k].h = Get-FileSha256 $k } }
     Write-AgentLog ("FIM: baseline created - {0} file(s) in {1}" -f $snap.Count, (($roots | ForEach-Object { $_.Path }) -join ', '))
-    return @{ events = @(); snap = $snap; dirty = $true }
+    return @{ events = @(); snap = $snap; dirty = $true; modified = @() }
   }
   $added = @(); $modified = @(); $deleted = @(); $touched = $false
   foreach ($k in $snap.Keys) {
@@ -617,7 +684,7 @@ function Invoke-FimScan($roots) {
   foreach ($k in $base.Keys) { if (-not $snap.ContainsKey($k)) { $deleted += $k } }
   $total = $added.Count + $modified.Count + $deleted.Count
   $events = @()
-  if ($total -eq 0) { return @{ events = $events; snap = $snap; dirty = $touched } }
+  if ($total -eq 0) { return @{ events = $events; snap = $snap; dirty = $touched; modified = @() } }
 
   $bulk = $total -gt $BulkThreshold
   $checked = 0
@@ -643,7 +710,124 @@ function Invoke-FimScan($roots) {
     }
   }
   if ($bulk) { Write-AgentLog "FIM: $total file change(s) - treated as a deploy" }
-  return @{ events = $events; snap = $snap; dirty = $true }
+  return @{ events = $events; snap = $snap; dirty = $true; modified = $modified }
+}
+
+# ---- ransomware: ตรวจจากสิ่งที่ FIM เพิ่งเดินดู ----
+function Read-RansomState {
+  $st = @{ anchor = $null; notes = $null; shadows = $null }
+  if (Test-Path $RansomFile) {
+    try {
+      $o = Get-Content $RansomFile -Raw | ConvertFrom-Json
+      if ($o.anchor) { $st.anchor = @{ at = [int64]$o.anchor.at; known = [int]$o.anchor.known; unknown = @{} }; if ($o.anchor.unknown) { foreach ($q in $o.anchor.unknown.PSObject.Properties) { $st.anchor.unknown[$q.Name] = [int]$q.Value } } }
+      if ($null -ne $o.notes) { $st.notes = @($o.notes) }
+      if ($o.shadows) { $st.shadows = @{}; foreach ($q in $o.shadows.PSObject.Properties) { $st.shadows[$q.Name] = @{ vol = [string]$q.Value.vol; t = [int64]$q.Value.t; ca = [bool]$q.Value.ca } } }
+    } catch { }
+  }
+  return $st
+}
+function Save-RansomState { @{ anchor = $ransom.anchor; notes = $ransom.notes; shadows = $ransom.shadows } | ConvertTo-Json -Depth 5 -Compress | Set-Content -Path $RansomFile -Encoding UTF8 }
+
+function Get-DriveNotes {
+  $dirs = @([IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq 'Fixed' -and $_.IsReady } | ForEach-Object { $_.RootDirectory.FullName })
+  if ($env:PUBLIC) { $dirs += (Join-Path $env:PUBLIC 'Desktop') }
+  foreach ($d in $dirs) { try { foreach ($f in [IO.Directory]::EnumerateFiles($d)) { if ($NoteRe.IsMatch([IO.Path]::GetFileName($f))) { $f } } } catch { } }
+}
+
+function New-RansomEvent([string]$type, [string]$sev, [string]$rule, $lines, $details) {
+  return @{ type = $type; severity = $sev; ts = (Get-MsTime (Get-Date)); rule = $rule; message = (@($lines | Where-Object { $_ }) -join "`n"); details = $details }
+}
+
+# แก้ $ransom ในหน่วยความจำ — ผู้เรียกบันทึกลงไฟล์หลังส่งสำเร็จเท่านั้น
+function Invoke-RansomFileCheck($modified, [bool]$walked) {
+  $events = @()
+  $now = Get-MsTime (Get-Date)
+  if ($walked) {
+    # 1) ไฟล์เดิมเปลี่ยนนามสกุลจำนวนมาก
+    $a = $ransom.anchor
+    if ($a) {
+      # เทียบกับจำนวนสูงสุดตั้งแต่จุดเริ่มนับ — ไฟล์ที่เพิ่มหลังจุดเริ่มนับแล้วถูกเข้ารหัส ต้องนับว่าหายไปด้วย
+      if ($walk.known -gt $a.known) { $ransom.anchor = $a = @{ at = $a.at; known = $walk.known; unknown = $a.unknown } }
+      $grown = @()
+      foreach ($k in $walk.unknown.Keys) { $d = $walk.unknown[$k] - [int]$a.unknown[$k]; if ($d -gt 0) { $grown += @{ ext = $k; n = $d } } }
+      $lost = $a.known - $walk.known
+      if ($lost -ge $RansomMinFiles * 0.5 -and $grown.Count) {
+        # นามสกุลแปลกที่เนื้อหายังอ่านได้ไม่ใช่ไฟล์ที่ถูกเข้ารหัส -> ไม่นับ
+        $grown = @($grown | Sort-Object { -$_.n })
+        $bad = @(); $plain = @()
+        foreach ($g in @($grown | Select-Object -First 12)) {
+          $smp = @($walk.samples[$g.ext] | Where-Object { $_ })
+          $b = @($smp | Where-Object { Test-Scrambled $_ })
+          if ($smp.Count -and $b.Count * 2 -ge $smp.Count) { $bad += $b } else { $plain += $g.ext }
+        }
+        $grown = @($grown | Where-Object { $plain -notcontains $_.ext })
+        $new = 0; foreach ($g in $grown) { $new += $g.n }
+        if ($bad.Count -and $new -ge $RansomMinFiles -and $lost -ge $new * 0.5) {
+          $events += New-RansomEvent 'ransom_files' 'critical' 'ransom-rename' (@("ไฟล์ในโฟลเดอร์เว็บ $new ไฟล์กลายเป็นนามสกุล $(($grown | Select-Object -First 5 | ForEach-Object { $_.ext }) -join ', ') และเนื้อหาอ่านไม่ออก", "ไฟล์นามสกุลปกติหายไป $lost ไฟล์ — ลักษณะของ ransomware ที่กำลังเข้ารหัส", 'ตัวอย่าง:') + @($bad | Select-Object -First 5 | ForEach-Object { "  $_" })) @{ files = $new; lost = $lost; extensions = @($grown | Select-Object -First 5 | ForEach-Object { $_.ext }) }
+          $ransom.anchor = $null   # เริ่มนับใหม่: แจ้งอีกเมื่อเพิ่มขึ้นอีกเท่านั้น
+        }
+      }
+    }
+    if (-not $ransom.anchor -or $now - $ransom.anchor.at -gt $RansomAnchorMin * 60000) { $ransom.anchor = @{ at = $now; known = $walk.known; unknown = $walk.unknown.Clone() } }
+    # 2) เข้ารหัสทับไฟล์เดิมโดยไม่เปลี่ยนชื่อ: ไฟล์โค้ด/ตั้งค่าที่เป็นข้อความ กลายเป็นข้อมูลที่อ่านไม่ออก
+    $text = @($modified | Where-Object { @('.dll', '.exe', '.scr') -notcontains [IO.Path]::GetExtension($_).ToLowerInvariant() } | Select-Object -First 100)
+    if ($text.Count -ge 3) {
+      $bad = @($text | Where-Object { Test-Scrambled $_ })
+      if ($bad.Count -ge 3) {
+        $events += New-RansomEvent 'ransom_files' 'critical' 'ransom-inplace' (@("ไฟล์โค้ด/ตั้งค่าของเว็บ $($bad.Count) ไฟล์ถูกเขียนทับด้วยข้อมูลที่อ่านไม่ออก — ลักษณะของ ransomware ที่เข้ารหัสโดยไม่เปลี่ยนชื่อไฟล์", 'ตัวอย่าง:') + @($bad | Select-Object -First 5 | ForEach-Object { "  $_" })) @{ files = $bad.Count }
+      }
+    }
+  }
+  # 3) ไฟล์เรียกค่าไถ่ (ครั้งแรก = จดไฟล์ที่มีอยู่แล้ว ไม่แจ้ง)
+  $drive = @(Get-DriveNotes)
+  $all = @(@($drive) + @($(if ($walked) { $walk.notes })) | Where-Object { $_ } | Select-Object -Unique)
+  if ($null -ne $ransom.notes) {
+    $fresh = @($all | Where-Object { $ransom.notes -notcontains $_ })
+    if ($fresh.Count) {
+      $folders = @($fresh | ForEach-Object { [IO.Path]::GetDirectoryName($_) } | Select-Object -Unique).Count
+      $sev = if ($folders -ge 3 -or @($fresh | Where-Object { $drive -contains $_ }).Count) { 'critical' } elseif (@($fresh | Where-Object { $_ -match '(?i)\.(txt|hta|rtf|url)$' }).Count) { 'high' } else { 'medium' }
+      $events += New-RansomEvent 'ransom_note' $sev 'ransom-note' (@("พบไฟล์ชื่อแบบข้อความเรียกค่าไถ่: $([IO.Path]::GetFileName($fresh[0]))$(if ($fresh.Count -gt 1) { " และอีก $($fresh.Count - 1) ไฟล์ ใน $folders โฟลเดอร์" })") + @($fresh | Select-Object -First 8 | ForEach-Object { "  $_" })) @{ files = $fresh.Count; folders = $folders }
+    }
+  }
+  # จำไฟล์เดิมไว้ด้วยเมื่อรอบนี้ไม่ได้เดินดูโฟลเดอร์เว็บ · ไฟล์ที่ถูกลบไปแล้วเลิกจำ
+  $ransom.notes = @($(if ($walked) { $all } else { @($all) + @($ransom.notes | Where-Object { $_ }) | Select-Object -Unique }) | Select-Object -First 2000)
+  return $events
+}
+
+# ---- ransomware: สำเนาสำรองของ Windows (shadow copy) ----
+function Get-Shadows {
+  $h = @{}
+  # เฉพาะสำเนาที่ตั้งใจเก็บไว้ (Persistent) — โปรแกรมสำรองข้อมูลสร้างสำเนาชั่วคราวแล้วลบเองทุกคืน ไม่นับ
+  foreach ($s in @(Get-CimInstance Win32_ShadowCopy -ErrorAction Stop)) { if ($s.Persistent) { $h[[string]$s.ID] = @{ vol = [string]$s.VolumeName; t = (Get-MsTime $s.InstallDate); ca = [bool]$s.ClientAccessible } } }
+  return $h
+}
+
+function Invoke-ShadowCheck {
+  $events = @()
+  $cur = Get-Shadows
+  $prev = $ransom.shadows
+  $ransom.shadows = $cur
+  if ($null -eq $prev) { return $events }
+  $hour = (Get-MsTime (Get-Date)) - 3600000
+  $gone = @{}
+  # สำเนาอายุไม่ถึง 1 ชั่วโมงที่หายไป = งานสำรองที่เพิ่งทำเสร็จ
+  foreach ($id in $prev.Keys) { if (-not $cur.ContainsKey($id) -and $prev[$id].t -lt $hour) { $v = $prev[$id].vol; $gone[$v] = @($gone[$v] | Where-Object { $_ }) + $prev[$id] } }
+  foreach ($v in $gone.Keys) {
+    $n = $gone[$v].Count
+    $left = @($cur.Values | Where-Object { $_.vol -eq $v }).Count
+    if ($left -eq 0) { $sev = if ($n -ge 2 -or $gone[$v][0].ca) { 'critical' } else { 'medium' } }
+    elseif ($n -ge 3) { $sev = 'high' }
+    else { continue }   # Windows ลบชุดเก่าสุดเองเมื่อครบจำนวนหรือพื้นที่เต็ม
+    $drive = $v
+    try { $vol = Get-CimInstance Win32_Volume -ErrorAction Stop | Where-Object { $_.DeviceID -eq $v } | Select-Object -First 1; if ($vol.Name) { $drive = $vol.Name } } catch { }
+    # พื้นที่เก็บสำเนาขยายไม่ทัน -> Windows ลบเองทั้งหมด (volsnap 25) ซึ่งเกิดได้ทั้งจากงานหนักและจากการเข้ารหัสทั้งดิสก์
+    $full = $null
+    try { $full = Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'volsnap'; Id = 25; StartTime = (Get-Date).AddMinutes(-10) } -MaxEvents 1 -ErrorAction Stop } catch { }
+    if ($full) { $sev = 'high' }
+    $events += New-RansomEvent 'ransom_shadow' $sev 'shadow-deleted' @("สำเนาสำรองของ Windows (shadow copy) ของ $drive ถูกลบ $n ชุด$(if ($left) { " เหลือ $left ชุด" } else { ' ไม่เหลือเลย' })",
+      $(if ($full) { 'Windows บันทึกว่าลบเองเพราะพื้นที่เก็บสำเนาขยายไม่ทัน — เกิดได้เมื่อมีการเขียนดิสก์หนักผิดปกติ ตรวจว่ามีอะไรเขียนไฟล์จำนวนมากอยู่' } else { 'ransomware มักลบส่วนนี้ก่อนเริ่มเข้ารหัสไฟล์ ถ้าไม่มีใครในทีมลบ ให้ตัดเครื่องออกจากเครือข่ายทันที' })) @{ volume = $v; deleted = $n; left = $left; autoDeleted = [bool]$full }
+  }
+  return $events
 }
 
 # ======================================================================
@@ -653,7 +837,8 @@ $EvtSources = @(
   @{ log = 'Security'; ids = @(4625, 4720, 4728, 4732, 4756, 4698, 1102) },
   @{ log = 'System'; ids = @(7045) },
   @{ log = 'Microsoft-Windows-PowerShell/Operational'; ids = @(4104); level = 3 },
-  @{ log = 'Microsoft-Windows-Windows Defender/Operational'; ids = @(1116, 5001, 5010, 5012) }
+  @{ log = 'Microsoft-Windows-Windows Defender/Operational'; ids = @(1116, 5001, 5010, 5012) },
+  @{ log = 'Application'; ids = @(524); provider = 'Microsoft-Windows-Backup'; ransom = $true }
 )
 $EvtEverySec = 30
 $SuspiciousCmdRe = '(?i)powershell|pwsh|cmd(\.exe)?\s+/c|%comspec%|mshta|rundll32|regsvr32|certutil|bitsadmin|https?://|\\temp\\|\\appdata\\|\\users\\public\\|\\programdata\\[^\\]+\.(exe|ps1|bat|vbs)'
@@ -705,6 +890,7 @@ function Convert-WinEvent($e, $logonFails) {
       if ($d['MessageNumber'] -and [int]$d['MessageNumber'] -gt 1) { return $null }   # สคริปต์ยาวถูกแบ่งหลาย event — เอาเฉพาะส่วนแรก
       return @{ type = 'win_ps_suspicious'; severity = 'high'; ts = $ts; rule = 'evt-4104'; message = "PowerShell ที่ Windows ระบุว่าน่าสงสัย$(if ($d['Path']) { " ($($d['Path']))" })`n$(Limit-Text $d['ScriptBlockText'] 1500)"; details = @{ eventId = 4104; user = [string]$e.UserId } }
     }
+    524 { return @{ type = 'ransom_shadow'; severity = 'critical'; ts = $ts; rule = 'evt-524'; message = "รายการสำรองข้อมูลของ Windows Server Backup ถูกลบ (wbadmin delete catalog)`nransomware มักทำขั้นนี้เพื่อไม่ให้กู้คืนได้ ถ้าไม่มีใครในทีมลบ ให้ตัดเครื่องออกจากเครือข่ายทันที"; details = @{ eventId = 524; user = [string]$e.UserId } } }
     1116 { return @{ type = 'win_malware'; severity = 'critical'; ts = $ts; rule = 'evt-1116'; message = "Defender พบ: $($d['Threat Name'])`nไฟล์: $(Limit-Text $d['Path'] 500)"; details = @{ eventId = 1116; severity = $d['Severity Name']; user = $d['Detection User'] } } }
     { $_ -in 5001, 5010, 5012 } { return @{ type = 'win_defender_off'; severity = 'critical'; ts = $ts; rule = "evt-$($e.Id)"; message = "Microsoft Defender: $(Limit-Text ($e.Message -split "`n")[0] 300)"; details = @{ eventId = $e.Id } } }
   }
@@ -716,6 +902,7 @@ $evtWarned = @{}
 function Invoke-EventScan($last) {
   $events = @(); $newLast = @{}; $logonFails = @{}
   foreach ($src in $EvtSources) {
+    if ($src.ransom -and $NoRansom) { continue }
     $log = $src.log
     $prev = if ($last -and $last.ContainsKey($log)) { [int64]$last[$log] } else { -1 }
     try {
@@ -727,6 +914,7 @@ function Invoke-EventScan($last) {
       }
       $filter = @{ LogName = $log; Id = $src.ids; StartTime = (Get-Date).AddHours(-24) }
       if ($src.level) { $filter.Level = $src.level }
+      if ($src.provider) { $filter.ProviderName = $src.provider }
       $found = @(Get-WinEvent -FilterHashtable $filter -ErrorAction SilentlyContinue | Where-Object { $_.RecordId -gt $prev } | Sort-Object RecordId | Select-Object -First 1000)
       $newLast[$log] = $prev
       foreach ($e in $found) {
@@ -762,11 +950,16 @@ if ($NoFim) { Write-AgentLog 'FIM: off' }
 elseif ($webRoots.Count) { Write-AgentLog ("FIM: watching " + (($webRoots | ForEach-Object { '{0} ({1})' -f $_.Path, $_.Url }) -join ', ')) }
 else { Write-AgentLog 'FIM: web folder not found - use -WebRoot to enable file monitoring' 'WARN' }
 Write-AgentLog ("Windows Event Log: " + $(if ($NoEventLog) { 'off' } else { 'on' }))
+Write-AgentLog ("Ransomware signals: " + $(if ($NoRansom) { 'off' } else { 'on' }))
+$ransom = Read-RansomState
+$shadowFails = 0
+$lastShadow = [DateTime]::MinValue
 $lastFim = [DateTime]::MinValue
 $lastEvt = [DateTime]::MinValue
 # แจ้งสถานะให้แดชบอร์ดแสดง
 $AgentInfo.fim = if ($NoFim) { 'off' } elseif ($webRoots.Count) { ($webRoots | ForEach-Object { $_.Path }) -join ', ' } else { 'not-found' }
 $AgentInfo.eventLog = -not $NoEventLog
+$AgentInfo.ransom = -not $NoRansom
 
 $lastBeat = [DateTime]::MinValue
 $lastSoft = [DateTime]::MinValue
@@ -824,9 +1017,26 @@ while ($true) {
       $lastEvt = Get-Date
     }
 
-    # ---- FIM ----
-    if ($webRoots.Count -and ((Get-Date) - $lastFim).TotalSeconds -ge $FimEverySec) {
-      $r = Invoke-FimScan $webRoots
+    # ---- shadow copy ----
+    if (-not $NoRansom -and $shadowFails -lt 3 -and ((Get-Date) - $lastShadow).TotalSeconds -ge $ShadowEverySec) {
+      $before = $ransom.shadows
+      $ev = @()
+      try { $ev = @(Invoke-ShadowCheck); $shadowFails = 0 }
+      catch { $shadowFails++; if ($shadowFails -eq 3) { Write-AgentLog "Shadow copies not readable: $($_.Exception.Message)" 'WARN' } }
+      try { if ($ev.Count) { Send-AgentEvents $ev; Write-AgentLog "Sent $($ev.Count) ransomware signal(s)" 'WARN' } } catch { $ransom.shadows = $before; throw }   # ส่งไม่สำเร็จ -> รอบหน้าเทียบกับของเดิมอีกครั้ง
+      Save-RansomState
+      $lastShadow = Get-Date
+    }
+
+    # ---- FIM + ไฟล์ที่ถูกเข้ารหัส ----
+    if ((($webRoots.Count) -or -not $NoRansom) -and ((Get-Date) - $lastFim).TotalSeconds -ge $FimEverySec) {
+      $r = if ($webRoots.Count) { Invoke-FimScan $webRoots } else { @{ events = @(); snap = @{}; dirty = $false; modified = @() } }
+      if (-not $NoRansom) {
+        $was = @{ anchor = $ransom.anchor; notes = $ransom.notes }
+        $ev = @(Invoke-RansomFileCheck $r.modified ([bool]$webRoots.Count))
+        try { if ($ev.Count) { Send-AgentEvents $ev; Write-AgentLog "Sent $($ev.Count) ransomware signal(s)" 'WARN' } } catch { $ransom.anchor = $was.anchor; $ransom.notes = $was.notes; throw }
+        Save-RansomState
+      }
       if ($r.events.Count) { Send-AgentEvents $r.events; Write-AgentLog "Sent $($r.events.Count) file event(s)" }
       if ($r.dirty) { Save-FimBaseline $r.snap }   # บันทึก baseline หลังส่งสำเร็จเท่านั้น
       $AgentInfo.fimFiles = $r.snap.Count

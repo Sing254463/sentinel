@@ -42,6 +42,7 @@
       <button class="btn small" id="me-btn" aria-expanded="false" aria-controls="me-panel"><span id="me-name"></span> <span class="chip" id="me-role"></span></button>
       <div class="me-panel" id="me-panel" hidden>
         <button class="btn small" id="pw-open">เปลี่ยนรหัสผ่าน</button>
+        <button class="btn small" id="tfa-open">เปิดใช้ 2FA</button>
         <button class="btn small" id="logout">ออกจากระบบ</button>
       </div>
     </div>
@@ -54,6 +55,7 @@
       <h1>เข้าสู่ระบบ</h1>
       <label class="af"><span>ชื่อผู้ใช้</span><input name="username" autocomplete="username" required autofocus></label>
       <label class="af"><span>รหัสผ่าน</span><input name="password" type="password" autocomplete="current-password" required></label>
+      <label class="af" id="login-code" hidden><span>รหัส 2FA</span><input name="code" autocomplete="one-time-code" inputmode="text" maxlength="20" placeholder="6 หลักจากแอป Authenticator"><small class="hint">มือถือไม่อยู่กับตัว? ใส่รหัสสำรอง (XXXXX-XXXXX) แทนได้</small></label>
       <div class="auth-err" id="login-err" role="alert"></div>
       <button class="btn primary">เข้าสู่ระบบ</button>
       <p class="hint" id="login-hint">ลืมรหัสผ่าน? ให้ admin รีเซ็ตให้ หรือบน server รัน <span class="mono">npm run user -- reset &lt;ชื่อผู้ใช้&gt;</span></p>
@@ -66,6 +68,12 @@
       <label class="af"><span>ยืนยันรหัสผ่านใหม่</span><input name="confirm" type="password" autocomplete="new-password" minlength="10" required></label>
       <div class="auth-err" id="pw-err" role="alert"></div>
       <div class="af-actions"><button class="btn primary">บันทึกรหัสผ่านใหม่</button><button type="button" class="btn ghost" id="pw-cancel">ยกเลิก</button><button type="button" class="btn ghost" id="pw-logout" hidden>ออกจากระบบ</button></div>
+    </form>
+    <form class="auth-box" id="tfa-form" hidden>
+      <h1 id="tfa-title">เปิดใช้ 2FA</h1>
+      <div id="tfa-body"></div>
+      <div class="auth-err" id="tfa-err" role="alert"></div>
+      <div class="af-actions"><button class="btn primary" id="tfa-next">ถัดไป</button><button type="button" class="btn ghost" id="tfa-cancel">ยกเลิก</button><button type="button" class="btn ghost" id="tfa-logout" hidden>ออกจากระบบ</button></div>
     </form>
   </div>
 
@@ -174,6 +182,16 @@
       <div id="alerts-body"><div class="hint">กำลังโหลด…</div></div>
     </section>
 
+    <section class="card" id="backup-card" hidden>
+      <header>
+        <h2>สำรองข้อมูล</h2>
+        <span class="hint">ฐานข้อมูลและค่าตั้งของ Sentinel — สำรองให้เองตามรอบ</span>
+        <div class="spacer"></div>
+        <button class="btn" id="backup-run">สำรองตอนนี้</button>
+      </header>
+      <div id="backup-body"><div class="hint">กำลังโหลด…</div></div>
+    </section>
+
     <section class="card" id="users-card" hidden>
       <header>
         <h2>ผู้ใช้และสิทธิ์</h2>
@@ -186,6 +204,7 @@
         <div id="user-add-scope" class="user-add-scope"></div>
       </form>
       <div id="user-secret"></div>
+      <label class="tfa-all"><input type="checkbox" id="require-2fa"> บังคับทุกคนใช้ 2FA <span class="hint">คนที่ยังไม่เปิดจะถูกพาไปตั้งค่าตอนเข้าใช้ครั้งถัดไป</span></label>
       <div id="users-body"><div class="hint">กำลังโหลด…</div></div>
       <details class="role-help"><summary class="hint">แต่ละบทบาททำอะไรได้บ้าง</summary><div id="roles-table"></div>
         <p class="hint" style="margin:8px 0 0"><b>ผู้ใช้ที่จำกัดลูกค้า</b> เห็นเฉพาะเหตุการณ์ agent และ API key ของลูกค้าที่เลือก และเห็นผลตรวจเว็บเฉพาะที่ตัวเองตรวจ — สิทธิ์ที่มีผลทั้งระบบ (บล็อก IP, สลับโหมด, ยิงทดสอบ, ตั้งค่า, จัดการผู้ใช้) จะถูกตัดออกแม้บทบาทจะมี</p></details>

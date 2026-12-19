@@ -86,6 +86,9 @@ New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
 # ตั้งที่โฟลเดอร์อย่างเดียวแล้วให้ไฟล์ข้างในรับสิทธิ์ต่อ — ห้ามใช้ /T กับ (OI)(CI) (ไฟล์จะเหลือ ACL ว่าง เปิดฐานข้อมูลไม่ได้)
 & icacls $dataDir /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' /Q | Out-Null
 if (Get-ChildItem $dataDir -Force -ErrorAction SilentlyContinue) { & icacls (Join-Path $dataDir '*') /reset /T /C /Q | Out-Null }
+# โค้ดรันเป็น SYSTEM แต่โฟลเดอร์ใต้ C:\ ให้ผู้ใช้ทุกคนบนเครื่องแก้ไฟล์ได้ -> เหลือเฉพาะ Administrators + SYSTEM
+if (Test-Path (Join-Path $Root '.git')) { Write-Host "Note: $Root is a git checkout - folder permissions were left unchanged. Any user who can edit it can run code as SYSTEM." -ForegroundColor Yellow }
+elseif ($Root -ne [IO.Path]::GetPathRoot($Root)) { & icacls $Root /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' /Q | Out-Null }
 & icacls (Join-Path $Root 'config.json') /inheritance:r /grant:r '*S-1-5-32-544:F' '*S-1-5-18:F' /Q | Out-Null
 
 # ---- Firewall ----
@@ -104,7 +107,8 @@ if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
   Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
 }
 $log = Join-Path $dataDir 'sentinel.log'
-$cmdLine = "/c `"`"$Node`" --disable-warning=ExperimentalWarning src\index.js >> `"$log`" 2>&1`""
+# RestartCount ของ Task Scheduler ช่วยแค่ตอนเริ่มไม่ขึ้น ไม่ช่วยตอนโปรแกรมตายระหว่างทำงาน -> run-server.cmd เปิดให้ใหม่เอง
+$cmdLine = "/c `"`"$(Join-Path $PSScriptRoot 'run-server.cmd')`" `"$Node`"`""
 $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\cmd.exe" -Argument $cmdLine -WorkingDirectory $Root
 $trigger = New-ScheduledTaskTrigger -AtStartup
 $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest

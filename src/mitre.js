@@ -46,6 +46,8 @@ const T = {
   T1105: ['Ingress Tool Transfer', 'command-and-control'],
   'T1595.002': ['Active Scanning: Vulnerability Scanning', 'reconnaissance'],
   'T1595.003': ['Active Scanning: Wordlist Scanning', 'reconnaissance'],
+  T1490: ['Inhibit System Recovery', 'impact'],
+  T1486: ['Data Encrypted for Impact', 'impact'],
   T1499: ['Endpoint Denial of Service', 'impact'],
   // MITRE ATLAS — ภาคต่อของ ATT&CK สำหรับระบบ AI/ML
   'AML.T0051': ['LLM Prompt Injection', 'ml-attack'],
@@ -94,6 +96,13 @@ const BY_TYPE = {
   win_defender_off: ['T1562.001'],
   win_ps_suspicious: ['T1059.001'],
   win_malware: [],
+  // สัญญาณเรียกค่าไถ่ (agent 1.7+) และตัวเฝ้าระวังหายไป
+  ransom_shadow: ['T1490'],
+  ransom_files: ['T1486'],
+  ransom_note: ['T1486'],
+  agent_silent: ['T1562.001'],
+  agent_removed: ['T1562.001'],
+  login_2fa_fail: ['T1078'],
 };
 
 // กฎที่ละเอียดกว่าประเภท -> technique เพิ่ม

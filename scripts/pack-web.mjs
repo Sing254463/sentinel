@@ -12,12 +12,12 @@ const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
 const top = `Sentinel-Web-${pkg.version}`;
 const out = path.join(ROOT, 'dist', `${top}.zip`);
 
-const INCLUDE = [/^src\//, /^public\//, /^agent\//, /^server\//, /^docs\//, /^scripts\/(setup-server\.mjs|user\.js|run-sentinel\.cmd|simulate\.js)$/, /^(config\.example\.json|package\.json|README\.md|CHANGELOG\.md|LICENSE)$/];
+const INCLUDE = [/^src\//, /^public\//, /^agent\//, /^server\//, /^docs\//, /^scripts\/(setup-server\.mjs|restore\.mjs|user\.js|run-sentinel\.cmd|simulate\.js)$/, /^(config\.example\.json|package\.json|README\.md|CHANGELOG\.md|LICENSE)$/];
 const files = execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8' })
   .split('\0')
   .filter((f) => f && INCLUDE.some((re) => re.test(f)))
   .filter((f) => fs.existsSync(path.join(ROOT, f))); // ไฟล์ที่ลบไปแล้วแต่ยังไม่ commit
-for (const must of ['src/index.js', 'server/install-server.ps1', 'scripts/setup-server.mjs', 'agent/sentinel-agent.ps1', 'agent/sentinel-agent.exe', 'docs/web-install.md']) {
+for (const must of ['src/index.js', 'server/install-server.ps1', 'server/run-server.cmd', 'scripts/setup-server.mjs', 'scripts/restore.mjs', 'src/backup.js', 'src/totp.js', 'src/qr.js', 'agent/sentinel-agent.ps1', 'agent/sentinel-agent.exe', 'docs/web-install.md']) {
   if (!files.includes(must)) throw new Error(`ไม่พบ ${must} ใน git — git add ก่อน`);
 }
 

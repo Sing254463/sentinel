@@ -26,7 +26,8 @@ const DEFAULTS = {
   // โหมด server (เวอร์ชัน Web): ทีม IT/Dev หลายคนเข้าผ่านเบราว์เซอร์ — บังคับ login + บทบาท (RBAC) + audit log
   // ต้องมี HTTPS: ใส่ไฟล์ใบรับรองใน tls หรือวางหลัง reverse proxy ที่ทำ HTTPS ให้ (behindProxy = true)
   // แอป desktop (.exe) ไม่ใช้โหมดนี้ — ใช้คนเดียวบนเครื่องตัวเอง ไม่มี login
-  server: { enabled: false, behindProxy: false, sessionHours: 12 },
+  // require2fa = ทุกคนต้องเปิด 2FA ก่อนใช้งาน (ตั้งได้จากแดชบอร์ด)
+  server: { enabled: false, behindProxy: false, sessionHours: 12, require2fa: false },
   // HTTPS สำหรับแดชบอร์ดและตัวรับข้อมูลจาก agent — PEM (certFile + keyFile) หรือ PFX (pfxFile + passphrase)
   tls: { certFile: '', keyFile: '', pfxFile: '', passphrase: '' },
   // apiKey = key กลาง (ใช้ร่วมกันทุกเครื่อง) · sharedKey = false -> รับเฉพาะ key ที่ออกให้แต่ละลูกค้า
@@ -49,6 +50,7 @@ const DEFAULTS = {
   alerts: {
     minSeverity: 'high',
     cooldownSec: 300,
+    agentSilentMin: 10, // แจ้งเตือนเมื่อ agent ไม่ติดต่อมานานกว่านี้ (นาที) — เผื่อเวลารีสตาร์ตเครื่อง · 0 = ไม่แจ้ง
     // อีเมลผ่าน Microsoft Graph: app registration ใน Entra ID ที่มีสิทธิ์ Mail.Send (Application) + admin consent
     office365: { tenantId: '', clientId: '', clientSecret: '', from: '', to: [], minSeverity: '' },
     discord: { webhookUrl: '', minSeverity: '' },
@@ -61,6 +63,8 @@ const DEFAULTS = {
   },
   logWatch: { files: [] },
   storage: { dbPath: 'data/sentinel.db', retentionDays: 90, auditRetentionDays: 365 },
+  // สำรองฐานข้อมูล + config.json (มีค่าลับ) — dir ควรอยู่คนละเครื่อง เช่น "\\\\nas\\sentinel" เพราะ ransomware เข้ารหัสทั้งดิสก์
+  backup: { enabled: true, dir: 'data/backups', everyHours: 24, keep: 7 },
   simulation: { allowSpoofedIpFromLoopback: true },
   // publicUrl = ที่อยู่ที่ agent บน server ลูกค้าใช้ติดต่อกลับมา เช่น https://sentinel.example.com:9100 (ใช้สร้างคำสั่งติดตั้ง)
   collector: { enabled: false, host: '0.0.0.0', port: 9100, publicUrl: '' },

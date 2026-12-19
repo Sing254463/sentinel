@@ -4,10 +4,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { promisify } from 'node:util';
-import { HOME, config } from './config.js';
+import { HOME, config, updateConfig } from './config.js';
 import { addColumn, db } from './db.js';
 import { cleanCustomer } from './apikeys.js';
 import { dashboardTls } from './tls.js';
+import { hashRecovery, newRecoveryCodes, newSecret, otpauth, verifyCode } from './totp.js';
+import { qrRows } from './qr.js';
 
 const scrypt = promisify(crypto.scrypt);
 
@@ -21,7 +23,10 @@ db.exec(`
     must_change INTEGER NOT NULL DEFAULT 1,
     created     INTEGER NOT NULL,
     last_login  INTEGER,
-    customers   TEXT                -- JSON รายชื่อลูกค้าที่ดูแล · NULL = เห็นทุกลูกค้า
+    customers   TEXT,               -- JSON รายชื่อลูกค้าที่ดูแล · NULL = เห็นทุกลูกค้า
+    totp        TEXT,               -- กุญแจ 2FA (เข้ารหัสไว้) · NULL = ยังไม่เปิด 2FA
+    totp_last   INTEGER NOT NULL DEFAULT 0, -- ช่วงเวลาของรหัสที่ใช้ไปล่าสุด (รหัสเดิมใช้ซ้ำไม่ได้)
+    recovery    TEXT                -- JSON hash ของรหัสสำรองที่ยังไม่ได้ใช้
   );
   CREATE TABLE IF NOT EXISTS sessions (
     id      TEXT    PRIMARY KEY,
@@ -47,6 +52,9 @@ db.exec(`
 `);
 
 addColumn('users', 'customers', 'TEXT'); // ฐานข้อมูลจากรุ่นก่อน v0.6.0
+addColumn('users', 'totp', 'TEXT'); // v0.8.0
+addColumn('users', 'totp_last', 'INTEGER NOT NULL DEFAULT 0');
+addColumn('users', 'recovery', 'TEXT');
 
 /* ---------- บทบาท ----------
    view     ดูแดชบอร์ด / เหตุการณ์ / รายงาน
@@ -138,7 +146,7 @@ const USERNAME_RE = /^[A-Za-z0-9._@-]{3,64}$/;
 
 /* ---------- ผู้ใช้ ---------- */
 const pub = (u) =>
-  u && { id: u.id, username: u.username, role: u.role, disabled: Boolean(u.disabled), mustChange: Boolean(u.must_change), created: u.created, lastLogin: u.last_login, customers: u.role === 'admin' ? null : parseCustomers(u.customers) };
+  u && { id: u.id, username: u.username, role: u.role, disabled: Boolean(u.disabled), mustChange: Boolean(u.must_change), created: u.created, lastLogin: u.last_login, twofa: Boolean(u.totp), customers: u.role === 'admin' ? null : parseCustomers(u.customers) };
 
 export function listUsers() {
   return db.prepare('SELECT * FROM users ORDER BY username').all().map(pub);
@@ -148,9 +156,10 @@ const activeAdmins = () => db.prepare("SELECT COUNT(*) AS n FROM users WHERE rol
 export const userCount = () => db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
 
 class AuthError extends Error {
-  constructor(msg, status = 400) {
+  constructor(msg, status = 400, extra = {}) {
     super(msg);
     this.status = status;
+    Object.assign(this, extra);
   }
 }
 
@@ -244,6 +253,135 @@ export async function ensureAdmin() {
   return { username: user.username, password, file: INITIAL_PW_FILE };
 }
 
+/* ---------- 2FA (รหัส 6 หลักจากแอป Authenticator) ---------- */
+// กุญแจ 2FA ถูกเข้ารหัสด้วยค่าใน config.json — ได้ไฟล์ฐานข้อมูลไปอย่างเดียวสร้างรหัสไม่ได้
+function secretKey(create) {
+  if (!config.server.secretKey && create) updateConfig(['server', 'secretKey'], crypto.randomBytes(32).toString('base64'));
+  const k = Buffer.from(String(config.server.secretKey || ''), 'base64');
+  return k.length === 32 ? k : null;
+}
+function seal(text, id) {
+  const iv = crypto.randomBytes(12);
+  const c = crypto.createCipheriv('aes-256-gcm', secretKey(true), iv).setAAD(Buffer.from(`totp:${id}`));
+  const data = Buffer.concat([c.update(text, 'utf8'), c.final()]);
+  return `v1.${Buffer.concat([iv, c.getAuthTag(), data]).toString('base64')}`;
+}
+function unseal(sealed, id) {
+  try {
+    const b = Buffer.from(String(sealed).split('.')[1], 'base64');
+    const d = crypto.createDecipheriv('aes-256-gcm', secretKey(false), b.subarray(0, 12)).setAAD(Buffer.from(`totp:${id}`));
+    d.setAuthTag(b.subarray(12, 28));
+    return Buffer.concat([d.update(b.subarray(28)), d.final()]).toString('utf8');
+  } catch {
+    throw new AuthError('อ่านกุญแจ 2FA ไม่ได้ (server.secretKey ใน config.json หายหรือถูกเปลี่ยน) — ให้ admin ปิด 2FA ของบัญชีนี้ หรือบน server รัน npm run user -- 2fa-off <ชื่อผู้ใช้>', 500);
+  }
+}
+
+const recoveryOf = (u) => {
+  try {
+    return JSON.parse(u.recovery || '[]');
+  } catch {
+    return [];
+  }
+};
+
+/** ใช้รหัส 6 หลักหรือรหัสสำรอง — คืนคำอธิบายว่าใช้แบบไหน ('' = ไม่ถูกต้อง) */
+function useCode(u, code) {
+  const s = String(code || '').trim().slice(0, 40);
+  if (/^[\d\s]+$/.test(s)) {
+    const step = verifyCode(unseal(u.totp, u.id), s, u.totp_last);
+    if (!step) return '';
+    db.prepare('UPDATE users SET totp_last = ? WHERE id = ?').run(step, u.id);
+    return '2FA';
+  }
+  const h = hashRecovery(s);
+  const left = recoveryOf(u).filter((x) => x !== h);
+  if (left.length === recoveryOf(u).length) return '';
+  db.prepare('UPDATE users SET recovery = ? WHERE id = ?').run(JSON.stringify(left), u.id);
+  return `รหัสสำรอง (เหลือ ${left.length})`;
+}
+
+/** บังคับให้ทุกคนเปิด 2FA หรือไม่ */
+export const require2fa = () => Boolean(config.server.require2fa);
+
+const pending = new Map(); // user id -> { secret, until } กุญแจที่ยังไม่ยืนยัน (ยังไม่มีผลกับ login)
+
+async function mustMatch(user, password) {
+  const key = `pw|${user.id}`;
+  const wait = lockedFor(key);
+  if (wait) throw new AuthError(`ลองผิดหลายครั้งเกินไป — รออีก ${Math.ceil(wait / 60_000)} นาที`, 429);
+  const u = getUser(user.id);
+  if (!u || !(await verifyPassword(String(password || ''), u.pass))) {
+    addFail(key, 5);
+    throw new AuthError('รหัสผ่านไม่ถูกต้อง');
+  }
+  fails.delete(key);
+}
+
+/** ขั้นที่ 1: ออกกุญแจใหม่ให้สแกน — ต้องใส่รหัสผ่านซ้ำ (คนที่นั่งหน้าเครื่องที่ login ค้างไว้ ผูกมือถือตัวเองไม่ได้) */
+export async function setup2fa(user, password) {
+  await mustMatch(user, password);
+  const u = getUser(user.id);
+  if (u.totp) throw new AuthError('บัญชีนี้เปิด 2FA อยู่แล้ว');
+  const secret = newSecret();
+  pending.set(u.id, { secret, until: Date.now() + 15 * 60_000 });
+  return { secret, qr: qrRows(otpauth(u.username, secret)) };
+}
+
+/** ขั้นที่ 2: ยืนยันด้วยรหัสจากแอป แล้วค่อยเปิดใช้ — คืนรหัสสำรอง (แสดงครั้งเดียว) */
+export function enable2fa(user, code) {
+  const p = pending.get(user.id);
+  if (!p || p.until < Date.now()) throw new AuthError('หมดเวลาตั้งค่า — เริ่มใหม่อีกครั้ง');
+  if (getUser(user.id)?.totp) throw new AuthError('บัญชีนี้เปิด 2FA อยู่แล้ว');
+  const key = `setup|${user.id}`;
+  if (lockedFor(key)) throw new AuthError('ใส่รหัสผิดหลายครั้งเกินไป — รอสักครู่แล้วเริ่มใหม่', 429);
+  const step = verifyCode(p.secret, code);
+  if (!step) {
+    addFail(key, 10);
+    throw new AuthError('รหัสไม่ถูกต้อง — ตรวจว่านาฬิกาของมือถือและ server ตรงกัน');
+  }
+  const codes = newRecoveryCodes();
+  db.prepare('UPDATE users SET totp = ?, totp_last = ?, recovery = ? WHERE id = ?').run(seal(p.secret, user.id), step, JSON.stringify(codes.map(hashRecovery)), user.id);
+  pending.delete(user.id);
+  db.prepare('DELETE FROM sessions WHERE user_id = ? AND id <> ?').run(user.id, user.sid || ''); // เครื่องอื่นต้อง login ใหม่ด้วย 2FA
+  return codes;
+}
+
+/** ปิด 2FA ของตัวเอง — ต้องมีทั้งรหัสผ่านและรหัส 2FA */
+export async function disable2fa(user, password, code) {
+  if (require2fa()) throw new AuthError('ระบบบังคับใช้ 2FA — ปิดเองไม่ได้');
+  await mustMatch(user, password);
+  const u = getUser(user.id);
+  if (!u.totp) throw new AuthError('บัญชีนี้ยังไม่ได้เปิด 2FA');
+  const key = `totp|${u.id}`;
+  if (lockedFor(key)) throw new AuthError('ใส่รหัส 2FA ผิดหลายครั้งเกินไป — รอ 15 นาที', 429);
+  if (!useCode(u, code)) {
+    addFail(key, 10);
+    throw new AuthError('รหัส 2FA ไม่ถูกต้องหรือใช้ไปแล้ว');
+  }
+  clear2fa(u.id);
+}
+
+const clear2fa = (id) => db.prepare('UPDATE users SET totp = NULL, totp_last = 0, recovery = NULL WHERE id = ?').run(id);
+
+/** admin ปิด 2FA ให้คนที่มือถือหาย — ตัด session ทุกเครื่อง */
+export function reset2fa(id, actor) {
+  const u = getUser(id);
+  if (!u) throw new AuthError('ไม่พบผู้ใช้', 404);
+  if (actor && actor.id === u.id) throw new AuthError('ปิดของตัวเองที่เมนูบัญชี (ต้องใส่รหัส 2FA)');
+  if (!u.totp) throw new AuthError(`${u.username} ยังไม่ได้เปิด 2FA`);
+  clear2fa(id);
+  killSessions(id);
+  return pub(getUser(id));
+}
+
+/** เปิด/ปิดการบังคับ 2FA ทั้งระบบ — คนเปิดต้องใช้ 2FA อยู่แล้ว (กันล็อกตัวเองออก) */
+export function setRequire2fa(on, actor) {
+  if (on && !getUser(actor.id)?.totp) throw new AuthError('เปิด 2FA ของบัญชีคุณเองก่อน แล้วค่อยบังคับทุกคน');
+  updateConfig(['server', 'require2fa'], Boolean(on));
+  return require2fa();
+}
+
 /* ---------- login + session ---------- */
 export const COOKIE = 'sentinel_sid';
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
@@ -270,10 +408,33 @@ function addFail(key, max) {
 setInterval(() => {
   const now = Date.now();
   for (const [k, f] of fails) if (f.until < now && now - f.first > LOCK_MS) fails.delete(k);
+  for (const [k, p] of pending) if (p.until < now) pending.delete(k);
 }, 10 * 60_000).unref();
 
-/** ตรวจรหัสผ่าน แล้วสร้าง session — คืน { token, user } หรือโยน error ภาษาไทย */
-export async function login(username, password, { ip = '', ua = '' } = {}) {
+/**
+ * ตรวจรหัสชั้นที่สองตอน login (เรียกหลังรหัสผ่านถูกต้องแล้วเท่านั้น)
+ * ไม่มี await ในนี้ — อ่าน ตรวจ แล้วจดว่าใช้ไปแล้วในจังหวะเดียว login พร้อมกันสองที่จึงใช้รหัสเดียวกันไม่ได้
+ */
+function checkSecondFactor(id, code, kUser, ip) {
+  const u = getUser(id);
+  if (!String(code || '').trim()) throw new AuthError('กรอกรหัส 6 หลักจากแอป Authenticator', 401, { code: 'totp_required' });
+  // จำกัดต่อบัญชีด้วย: คนที่มีรหัสผ่านแล้วเปลี่ยน IP ไปเรื่อย ๆ เพื่อเดารหัส 6 หลักไม่ได้
+  const kTotp = `totp|${id}`;
+  const wait = lockedFor(kTotp);
+  if (wait) throw new AuthError(`ใส่รหัส 2FA ผิดหลายครั้งเกินไป — รออีก ${Math.ceil(wait / 60_000)} นาที`, 429);
+  const how = useCode(u, code);
+  if (!how) {
+    addFail(kUser, 5);
+    addFail(ip, 20);
+    addFail(kTotp, 10);
+    throw new AuthError('รหัส 2FA ไม่ถูกต้องหรือใช้ไปแล้ว', 401, { code: 'totp_wrong', tries: fails.get(kTotp).n, username: u.username });
+  }
+  fails.delete(kTotp);
+  return how;
+}
+
+/** ตรวจรหัสผ่าน (และรหัส 2FA ถ้าเปิดไว้) แล้วสร้าง session — คืน { token, user } หรือโยน error ภาษาไทย */
+export async function login(username, password, { ip = '', ua = '', code = '' } = {}) {
   username = String(username || '').trim().slice(0, 64);
   const kUser = `${ip}|${username.toLowerCase()}`;
   const wait = Math.max(lockedFor(kUser), lockedFor(ip));
@@ -285,13 +446,14 @@ export async function login(username, password, { ip = '', ua = '' } = {}) {
     addFail(ip, 20);
     throw new AuthError(u && ok && u.disabled ? 'บัญชีนี้ถูกระงับ — ติดต่อ admin' : 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง', 401);
   }
+  const second = u.totp ? checkSecondFactor(u.id, code, kUser, ip) : '';
   fails.delete(kUser);
   const token = crypto.randomBytes(32).toString('base64url');
   const now = Date.now();
   const hours = Math.min(Math.max(Number(config.server.sessionHours) || 12, 1), 24 * 30);
   db.prepare('INSERT INTO sessions(id, user_id, created, expires, ip, ua) VALUES(?, ?, ?, ?, ?, ?)').run(sha(token), u.id, now, now + hours * 3600_000, ip, String(ua).slice(0, 200));
   db.prepare('UPDATE users SET last_login = ? WHERE id = ?').run(now, u.id);
-  return { token, user: pub(u), maxAge: hours * 3600 };
+  return { token, user: pub(u), maxAge: hours * 3600, second };
 }
 
 export function logout(token) {
@@ -303,10 +465,10 @@ function killSessions(userId) {
 }
 
 const sessionStmt = db.prepare(
-  `SELECT u.id, u.username, u.role, u.disabled, u.must_change, u.customers, s.expires FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ?`,
+  `SELECT u.id, u.username, u.role, u.disabled, u.must_change, u.customers, u.totp IS NOT NULL AS twofa, s.expires FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ?`,
 );
 
-const aliveStmt = db.prepare('SELECT u.disabled, s.expires FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ?');
+const aliveStmt = db.prepare('SELECT u.disabled, u.totp IS NOT NULL AS twofa, s.expires FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ?');
 
 /** ผู้ใช้จาก cookie ของคำขอ (null = ยังไม่ login / หมดอายุ) */
 export function sessionUser(token) {
@@ -317,13 +479,13 @@ export function sessionUser(token) {
     logout(token);
     return null;
   }
-  return { id: row.id, username: row.username, role: row.role, mustChange: Boolean(row.must_change), customers: parseCustomers(row.customers), sid: sha(token) };
+  return { id: row.id, username: row.username, role: row.role, mustChange: Boolean(row.must_change), customers: parseCustomers(row.customers), twofa: Boolean(row.twofa), sid: sha(token) };
 }
 
 /** session นี้ยังใช้ได้อยู่ไหม — ใช้กับการเชื่อมต่อที่เปิดค้าง (SSE) ซึ่งตรวจสิทธิ์แค่ตอนเริ่ม */
 export function sessionAlive(sid) {
   const row = aliveStmt.get(sid);
-  return Boolean(row && !row.disabled && row.expires >= Date.now());
+  return Boolean(row && !row.disabled && row.expires >= Date.now() && (row.twofa || !require2fa()));
 }
 
 export function cookieToken(req) {

@@ -86,6 +86,7 @@ async function api(path, opts = {}) {
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     if (err.code === 'must_change_password') showPassword(true);
+    if (err.code === 'must_enable_2fa') show2fa(true);
     throw new Error(err.error || res.statusText);
   }
   return res.json();
@@ -98,7 +99,8 @@ function showAuth(which) {
   $('#auth').hidden = false;
   $('#login-form').hidden = which !== 'login';
   $('#pw-form').hidden = which !== 'pw';
-  $(which === 'login' ? '#login-form' : '#pw-form').querySelector('input')?.focus();
+  $('#tfa-form').hidden = which !== 'tfa';
+  $(`#${which}-form`).querySelector('input')?.focus();
 }
 function hideAuth() {
   document.body.classList.remove('locked');
@@ -107,6 +109,7 @@ function hideAuth() {
 function showLogin(msg = '') {
   $('#login-err').textContent = msg;
   $('#login-form').reset();
+  $('#login-code').hidden = true;
   showAuth('login');
 }
 // forced = รหัสผ่านชั่วคราวจาก admin -> ต้องเปลี่ยนก่อนใช้งาน
@@ -120,6 +123,71 @@ function showPassword(forced) {
   $('#pw-logout').hidden = !forced;
   showAuth('pw');
 }
+
+/* ---------- 2FA: รหัสผ่าน -> สแกน QR + ยืนยัน -> รหัสสำรอง ---------- */
+const tfa = { step: '', forced: false, codes: [] };
+function show2fa(forced) {
+  if (!$('#tfa-form').hidden && !$('#auth').hidden) return; // เปิดอยู่แล้ว (หลาย API ตอบพร้อมกัน) -> ไม่เริ่มใหม่
+  tfa.forced = forced;
+  tfa.step = state.me?.twofa ? 'off' : 'password';
+  $('#tfa-err').textContent = '';
+  $('#tfa-title').textContent = tfa.step === 'off' ? 'ปิด 2FA' : 'เปิดใช้ 2FA';
+  $('#tfa-next').textContent = tfa.step === 'off' ? 'ปิด 2FA' : 'ถัดไป';
+  $('#tfa-cancel').hidden = forced;
+  $('#tfa-logout').hidden = !forced;
+  const pw = '<label class="af"><span>รหัสผ่านของคุณ</span><input name="password" type="password" autocomplete="current-password" required></label>';
+  $('#tfa-body').innerHTML =
+    tfa.step === 'off'
+      ? `<p class="hint">บัญชีนี้จะเหลือแค่รหัสผ่านป้องกัน</p>${pw}<label class="af"><span>รหัส 2FA หรือรหัสสำรอง</span><input name="code" autocomplete="one-time-code" maxlength="20" required></label>`
+      : `<p class="hint">${forced ? 'ผู้ดูแลระบบกำหนดให้ทุกคนใช้ 2FA · ' : ''}ต่อไปตอน login ต้องใส่รหัส 6 หลักจากแอปบนมือถือด้วย — คนที่ได้รหัสผ่านไปอย่างเดียวจะเข้าไม่ได้<br>เตรียมแอป Microsoft Authenticator หรือ Google Authenticator ไว้ก่อน</p>${pw}`;
+  showAuth('tfa');
+}
+// QR วาดเองจากข้อมูลที่ server ส่งมา — กุญแจไม่ออกไปนอก Sentinel
+function qrSvg(rows) {
+  const n = rows.length + 8; // ขอบขาว 4 ช่องรอบด้าน ตามมาตรฐาน
+  const d = rows.map((r, y) => [...r].map((b, x) => (b === '1' ? `M${x + 4} ${y + 4}h1v1h-1z` : '')).join('')).join('');
+  return `<svg class="tfa-qr" viewBox="0 0 ${n} ${n}" role="img" aria-label="QR code สำหรับแอป Authenticator" shape-rendering="crispEdges"><path d="${d}" fill="#000"/></svg>`;
+}
+$('#tfa-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const val = (n) => f.elements[n]?.value || '';
+  const btn = $('#tfa-next');
+  btn.disabled = true;
+  $('#tfa-err').textContent = '';
+  try {
+    if (tfa.step === 'password') {
+      const d = await api('/api/me/2fa/setup', { method: 'POST', body: { password: val('password') } });
+      tfa.step = 'code';
+      $('#tfa-body').innerHTML = `<p class="hint">1. สแกนด้วยแอป Authenticator</p>${qrSvg(d.qr)}
+        <p class="hint">สแกนไม่ได้? เลือก "ใส่รหัสเอง" ในแอป แล้วพิมพ์กุญแจนี้</p><div class="mono tfa-key">${esc(d.secret.replace(/(.{4})(?=.)/g, '$1 '))}</div>
+        <label class="af"><span>2. ใส่รหัส 6 หลักที่แอปแสดง</span><input name="code" autocomplete="one-time-code" inputmode="numeric" maxlength="7" required></label>`;
+      f.elements.code.focus();
+    } else if (tfa.step === 'code') {
+      tfa.codes = (await api('/api/me/2fa/enable', { method: 'POST', body: { code: val('code') } })).codes;
+      tfa.step = 'done';
+      $('#tfa-title').textContent = 'เก็บรหัสสำรองไว้';
+      $('#tfa-cancel').hidden = $('#tfa-logout').hidden = true;
+      btn.textContent = 'เก็บไว้แล้ว';
+      $('#tfa-body').innerHTML = `<p>เปิด 2FA แล้ว — ถ้ามือถือหาย ใช้รหัสเหล่านี้แทนได้ <b>รหัสละครั้งเดียว</b> และจะไม่แสดงอีก เก็บไว้ในที่ที่ไม่ใช่มือถือเครื่องเดียวกัน</p>
+        <ul class="tfa-codes mono">${tfa.codes.map((c) => `<li>${esc(c)}</li>`).join('')}</ul><button type="button" class="btn small" id="tfa-copy">คัดลอกทั้งหมด</button>`;
+    } else if (tfa.step === 'off') {
+      await api('/api/me/2fa/disable', { method: 'POST', body: { password: val('password'), code: val('code') } });
+      location.reload();
+    } else location.reload();
+  } catch (err) {
+    $('#tfa-err').textContent = err.message;
+  } finally {
+    btn.disabled = false;
+  }
+});
+$('#tfa-body').addEventListener('click', (e) => {
+  if (e.target.id !== 'tfa-copy') return;
+  navigator.clipboard.writeText(tfa.codes.join('\n')).then(
+    () => (e.target.textContent = 'คัดลอกแล้ว ✓'),
+    () => (e.target.textContent = 'คัดลอกไม่ได้ — เลือกข้อความแล้วกด Ctrl+C'),
+  );
+});
 
 function applyAuth(a) {
   state.serverMode = Boolean(a.serverMode);
@@ -135,6 +203,8 @@ function applyAuth(a) {
     $('#me-role').textContent = a.user.roleLabel;
     $('#me-role').title = scoped() ? `ดูแลลูกค้า: ${a.user.customers.join(', ') || '(ยังไม่ได้กำหนด)'}` : '';
   }
+  $('#tfa-open').textContent = a.user?.twofa ? 'ปิด 2FA' : 'เปิดใช้ 2FA';
+  $('#backup-card').hidden = !can('settings');
   $('#users-card').hidden = !(state.serverMode && can('users'));
   $('#audit-card').hidden = !(state.serverMode && can('users'));
 }
@@ -149,9 +219,16 @@ $('#login-form').addEventListener('submit', async (e) => {
     const r = await fetch('/api/login', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-sentinel-csrf': '1' },
-      body: JSON.stringify({ username: f.elements.username.value.trim(), password: f.elements.password.value }),
+      body: JSON.stringify({ username: f.elements.username.value.trim(), password: f.elements.password.value, code: f.elements.code.value.trim() }),
     });
     const d = await r.json().catch(() => ({}));
+    if (d.code === 'totp_required' || d.code === 'totp_wrong') {
+      $('#login-code').hidden = false;
+      $('#login-err').textContent = d.code === 'totp_wrong' ? d.error : '';
+      f.elements.code.value = '';
+      f.elements.code.focus();
+      return;
+    }
     if (!r.ok) throw new Error(d.error || 'เข้าสู่ระบบไม่สำเร็จ');
     location.reload(); // โหลดใหม่ทั้งหน้าด้วยสิทธิ์ของผู้ใช้คนนี้
   } catch (err) {
@@ -186,6 +263,12 @@ async function doLogout() {
   location.reload();
 }
 $('#pw-logout').addEventListener('click', doLogout);
+$('#tfa-logout').addEventListener('click', doLogout);
+$('#tfa-cancel').addEventListener('click', hideAuth);
+$('#tfa-open').addEventListener('click', () => {
+  $('#me-panel').hidden = true;
+  show2fa(false);
+});
 $('#logout').addEventListener('click', doLogout);
 $('#pw-open').addEventListener('click', () => {
   $('#me-panel').hidden = true;
@@ -1286,7 +1369,7 @@ function renderCollector() {
         ${shown
           .map(
             (a) => `<tr style="cursor:default"><td>${a.customer ? `<span class="chip" title="ลูกค้า (ตาม API key)">${esc(a.customer)}</span> <b>${esc(a.name.slice(a.customer.length + 1))}</b>` : `<b>${esc(a.name)}</b>`} <span class="hint">v${esc(a.version)}</span><div class="hint hide-sm mono">${esc(a.status?.file || a.status?.logDir || '')}</div>${agentFeatures(a)}</td>
-            <td>${a.online ? '<span class="status-on">● ออนไลน์</span>' : '<span class="status-off">● ขาดการติดต่อ</span>'}</td>
+            <td>${a.online ? '<span class="status-on">● ออนไลน์</span>' : a.removed ? '<span class="status-off">● ถูกถอนแล้ว</span>' : '<span class="status-off">● ขาดการติดต่อ</span>'}</td>
             <td class="hide-sm">${esc(a.host)}</td><td class="hide-sm mono">${esc(a.ip)}</td>
             <td class="time">${ago(a.lastSeen)}</td><td class="num">${fmtN(a.linesTotal)} บรรทัด</td>
             <td class="num"><button class="btn small" data-remove-agent="${esc(a.name)}">ลบ</button></td></tr>`,
@@ -1323,7 +1406,7 @@ function renderCollector() {
         <div><select id="collector-ip">${addrs.map((a) => `<option value="${esc(a.address)}" ${a.address === chosenIp ? 'selected' : ''}>${esc(a.address)} — ${esc(a.iface)}</option>`).join('') || '<option>ไม่พบ IP</option>'}</select></div></li>`
       }
       <li><span class="s-title">ดาวน์โหลด agent ที่ตั้งค่าแล้ว แล้วคัดลอกไปไว้บน server</span>
-        <span class="s-note">ไฟล์ <b>.exe</b> ไฟล์เดียว <b>ฝังที่อยู่ของ Sentinel และ API key ไว้แล้ว</b> ไม่ต้องพิมพ์อะไร · อ่าน log ของ IIS อย่างเดียว ไม่แก้ไขอะไรบน server<br>
+        <span class="s-note">ไฟล์ <b>.exe</b> ไฟล์เดียว <b>ฝังที่อยู่ของ Sentinel และ API key ไว้แล้ว</b> ไม่ต้องพิมพ์อะไร · อ่านอย่างเดียว ไม่แก้ไขอะไรบน server<br>
           ⚠️ ไฟล์นี้มี API key — <b>ห้ามใส่ใน Git / ห้ามส่งต่อ</b> · ติดตั้งเสร็จแล้วลบทิ้งได้ (agent ย้ายตัวเองไปไว้ที่ <span class="mono">C:\\ProgramData\\SentinelAgent\\</span> ซึ่งจำกัดสิทธิ์แล้ว)</span>
         <div>${
           c.apiKey
@@ -1335,8 +1418,8 @@ function renderCollector() {
           ถ้า Windows ขึ้น "Windows protected your PC" ให้กด <b>Run anyway</b> (ถ้าไม่เห็นปุ่ม ให้กด <b>More info</b> ก่อน · ไฟล์ยังไม่ได้เซ็นด้วยใบรับรอง)</span></li>
       <li><span class="s-title">หรือรันจาก PowerShell / Command Prompt (แบบ Administrator) ในโฟลเดอร์ที่วางไฟล์</span>
         <span class="s-note">ทดสอบอย่างเดียว / ติดตั้ง / ถอนการติดตั้ง (<span class="mono">-Uninstall</span>)<br>
-          นอกจาก log แล้ว agent จะ<b>เฝ้าไฟล์ในโฟลเดอร์เว็บ</b> (จับ web shell / web.config ถูกแก้) <b>อ่าน Windows Event Log ที่สำคัญ</b> และ<b>รายงานรุ่นของ Windows, .NET และ Node.js</b> ให้ด้วย (แจ้งลูกค้าก่อนติดตั้ง) —
-          ถ้าหาโฟลเดอร์เว็บเองไม่เจอ ให้เพิ่ม <span class="mono">-WebRoot "D:\\sites\\myweb"</span> · ปิดได้ด้วย <span class="mono">-NoFim</span> / <span class="mono">-NoEventLog</span> / <span class="mono">-NoInventory</span></span>
+          นอกจาก log แล้ว agent จะ<b>เฝ้าไฟล์ในโฟลเดอร์เว็บ</b> (จับ web shell / web.config ถูกแก้) <b>อ่าน Windows Event Log ที่สำคัญ</b> <b>จับสัญญาณเรียกค่าไถ่</b> และ<b>รายงานรุ่นของ Windows, .NET และ Node.js</b> ให้ด้วย (แจ้งลูกค้าก่อนติดตั้ง) —
+          ถ้าหาโฟลเดอร์เว็บเองไม่เจอ ให้เพิ่ม <span class="mono">-WebRoot "D:\\sites\\myweb"</span> · ปิดได้ด้วย <span class="mono">-NoFim</span> / <span class="mono">-NoEventLog</span> / <span class="mono">-NoRansom</span> / <span class="mono">-NoInventory</span></span>
         <div>${copyCmd(shortCmd('sentinel-agent.exe', '-Test'))}${copyCmd(shortCmd('sentinel-agent.exe', '-Install'))}</div></li>
     </ol>
     <details class="plain-agent"><summary class="hint">ใช้ไฟล์เปล่า (ไม่มี key) — เช่น เก็บไว้ใน repo ของเว็บให้ deploy ไปพร้อมกัน</summary>
@@ -1367,7 +1450,10 @@ function agentFeatures(a) {
     : a.fim === 'not-found' ? '<span class="chip" title="ระบุ -WebRoot ตอนติดตั้ง">เฝ้าไฟล์: ไม่พบโฟลเดอร์เว็บ</span>'
     : `<span class="chip" title="${esc(a.fim)}">เฝ้าไฟล์ ${a.fimFiles != null ? fmtN(a.fimFiles) + ' ไฟล์' : ''}</span>`;
   const evt = a.eventLog == null ? '' : `<span class="chip">Event Log: ${a.eventLog ? 'เปิด' : 'ปิด'}</span>`;
-  return `<div class="chips" style="margin-top:4px">${fim}${evt}${softwareChips(a)}</div>`;
+  const ransom =
+    a.ransom == null ? '<span class="chip" title="ดาวน์โหลด agent 1.7 ขึ้นไปจากหน้านี้ แล้วติดตั้งทับ">สัญญาณเรียกค่าไถ่: ต้องใช้ agent 1.7</span>'
+    : `<span class="chip" title="สำเนาสำรองของ Windows ถูกลบ, ไฟล์ถูกเข้ารหัสจำนวนมาก, พบไฟล์เรียกค่าไถ่">สัญญาณเรียกค่าไถ่: ${a.ransom ? 'เปิด' : 'ปิด'}</span>`;
+  return `<div class="chips" style="margin-top:4px">${fim}${evt}${ransom}${softwareChips(a)}</div>`;
 }
 
 /* ---------- รุ่นซอฟต์แวร์บน server (agent 1.6 ขึ้นไป) ---------- */
@@ -1470,7 +1556,7 @@ function scheduleOverview() {
 
 /* ---------- drawer ---------- */
 // เหตุการณ์ระดับเครื่องจาก agent (ไฟล์/Event Log) — ไม่ใช่คำขอ HTTP
-const HOST_EVENT = (e) => !e.path && /^(?:web_|webshell_|win_|vulnerable_software)/.test(e.type);
+const HOST_EVENT = (e) => !e.path && /^(?:web_|webshell_|win_|ransom_|agent_|backup_|login_2fa_|vulnerable_software)/.test(e.type);
 function prettyJson(s) {
   try {
     return JSON.stringify(JSON.parse(s), null, 2);
@@ -1759,6 +1845,7 @@ function connect() {
     if (can('exploit')) loadExploit().catch(() => {});
     if (phase === 'done') loadScans().catch(() => {});
   });
+  es.addEventListener('backup', () => can('settings') && loadBackup().catch(() => {}));
   es.addEventListener('sigfeed', (m) => {
     const st = JSON.parse(m.data);
     loadVulns(); // อัปเดตป้าย "ตรวจจับได้แล้ว"
@@ -1769,7 +1856,8 @@ function connect() {
     const { kind, agent } = JSON.parse(m.data);
     loadCollector().catch(() => {});
     syncCustomers();
-    if (kind === 'offline') toast({ title: `ขาดการติดต่อกับ ${agent.name}`, body: 'ไม่ได้รับข้อมูลจาก server นี้เกิน 3 นาที', color: 'var(--sev-critical)' });
+    if (kind === 'removed') toast({ title: `agent บน ${agent.name} ถูกถอนการติดตั้ง`, body: 'เครื่องนี้ไม่ถูกเฝ้าแล้ว', color: 'var(--sev-high)' });
+    else if (kind === 'offline') toast({ title: `ขาดการติดต่อกับ ${agent.name}`, body: 'ไม่ได้รับข้อมูลจาก server นี้เกิน 3 นาที', color: 'var(--sev-critical)' });
     else toast({ title: `${agent.name} เชื่อมต่อแล้ว`, body: `${agent.host} (${agent.ip})`, color: 'var(--good)' });
   });
 }
@@ -1958,6 +2046,7 @@ function renderAlerts() {
     ${who ? '' : `<form class="inline-form alert-global" id="alert-global">
       <label>ค่ารวม: ส่งเมื่อระดับ <select name="minSeverity">${sevOptions(d.minSeverity, false)}</select></label>
       <label>ไม่ส่งซ้ำ (IP + ประเภทเดิม) ภายใน <input name="cooldownSec" type="number" min="0" max="86400" value="${d.cooldownSec}" style="width:90px;min-width:0;flex:none"> วินาที</label>
+      <label>แจ้งเมื่อ agent เงียบเกิน <input name="agentSilentMin" type="number" min="0" max="1440" value="${d.agentSilentMin}" style="width:80px;min-width:0;flex:none"> นาที <span class="hint">(0 = ไม่แจ้ง)</span></label>
       <button class="btn">บันทึก</button>
     </form>`}
     ${Object.keys(ALERT_FIELDS).map(chBlock).join('')}`;
@@ -1992,7 +2081,7 @@ $('#alerts-body').addEventListener('submit', async (e) => {
   e.preventDefault();
   if (e.target.id === 'alert-global') {
     const fd = new FormData(e.target);
-    return saveAlerts({ minSeverity: fd.get('minSeverity'), cooldownSec: Number(fd.get('cooldownSec')) }, 'บันทึกค่ารวมแล้ว');
+    return saveAlerts({ minSeverity: fd.get('minSeverity'), cooldownSec: Number(fd.get('cooldownSec')), agentSilentMin: Number(fd.get('agentSilentMin')) }, 'บันทึกค่ารวมแล้ว');
   }
   const { name, values } = alertFormValues(e.target);
   saveAlerts({ channels: { [name]: values } }, `บันทึก ${alertsState.data.channels[name].label} แล้ว`);
@@ -2277,6 +2366,7 @@ const pickedCustomers = (el) => (el.querySelector('input[type=radio]:checked')?.
 async function loadUsers() {
   const d = await api('/api/users');
   usersState.list = d.users;
+  $('#require-2fa').checked = Boolean(d.require2fa);
   state.roles = d.roles;
   renderUsers();
 }
@@ -2312,12 +2402,13 @@ function renderUsers() {
               ? '<span class="hint">ทุกลูกค้า</span>'
               : `<button class="btn small scope-btn" data-user-scope="${u.id}" title="${esc(u.customers ? u.customers.join(', ') : 'เห็นทุกลูกค้า')} — คลิกเพื่อแก้">${esc(u.customers ? u.customers.join(', ') || '(ไม่มี)' : 'ทุกลูกค้า')} ✎</button>`
           }</td>
-          <td>${u.disabled ? '<span class="status-off">● ระงับ</span>' : u.mustChange ? '<span class="hint">รอตั้งรหัสผ่าน</span>' : '<span class="status-on">● ใช้งานได้</span>'}</td>
+          <td>${u.disabled ? '<span class="status-off">● ระงับ</span>' : u.mustChange ? '<span class="hint">รอตั้งรหัสผ่าน</span>' : '<span class="status-on">● ใช้งานได้</span>'}${u.twofa ? ' <span class="chip" title="ต้องใส่รหัสจากแอปตอน login">2FA</span>' : ''}</td>
           <td class="time hide-sm">${u.lastLogin ? ago(u.lastLogin) : '<span class="hint">ยังไม่เคย</span>'}</td>
           <td class="num" style="white-space:nowrap">${
             self
               ? ''
               : `<button class="btn small" data-user-reset="${u.id}" data-name="${esc(u.username)}">รีเซ็ตรหัส</button>
+            ${u.twofa ? `<button class="btn small" data-user-2fa="${u.id}" data-name="${esc(u.username)}" title="ใช้เมื่อมือถือหายและไม่มีรหัสสำรอง">ปิด 2FA</button>` : ''}
             <button class="btn small" data-user-disable="${u.id}" data-name="${esc(u.username)}" data-disabled="${u.disabled ? '' : '1'}">${u.disabled ? 'เปิดใช้' : 'ระงับ'}</button>
             <button class="btn small" data-user-del="${u.id}" data-name="${esc(u.username)}">ลบ</button>`
           }</td></tr>${
@@ -2352,6 +2443,18 @@ $('#user-add').addEventListener('submit', async (e) => {
 });
 
 $('#users-card').addEventListener('change', async (e) => {
+  if (e.target.id === 'require-2fa') {
+    try {
+      const r = await api('/api/users/require-2fa', { method: 'POST', body: { enabled: e.target.checked } });
+      e.target.checked = r.require2fa;
+      toast({ title: r.require2fa ? 'บังคับใช้ 2FA ทุกคนแล้ว' : 'เลิกบังคับ 2FA แล้ว', color: 'var(--accent)' });
+      loadAudit();
+    } catch (err) {
+      e.target.checked = !e.target.checked;
+      toast({ title: 'ตั้งค่าไม่สำเร็จ', body: err.message, color: 'var(--sev-critical)' });
+    }
+    return;
+  }
   if (e.target.id === 'user-add-role') $('#user-add-scope').hidden = e.target.value === 'admin' || !state.customers.length;
   if (e.target.matches('[data-pick] input[type=radio]')) e.target.closest('[data-pick]').querySelector('.cust-list').hidden = e.target.value !== 'some';
   const sel = e.target.closest('[data-user-role]');
@@ -2368,7 +2471,7 @@ $('#users-card').addEventListener('change', async (e) => {
 
 $('#users-card').addEventListener('click', async (e) => {
   const t = e.target;
-  const b = t.closest('[data-user-reset],[data-user-disable],[data-user-del],[data-user-hide],[data-copy],[data-user-scope],[data-scope-save],[data-scope-cancel]');
+  const b = t.closest('[data-user-reset],[data-user-2fa],[data-user-disable],[data-user-del],[data-user-hide],[data-copy],[data-user-scope],[data-scope-save],[data-scope-cancel]');
   if (!b) return;
   try {
     if (b.dataset.copy !== undefined) {
@@ -2396,6 +2499,9 @@ $('#users-card').addEventListener('click', async (e) => {
       if (!confirm(`รีเซ็ตรหัสผ่านของ ${name}?\nรหัสเดิมใช้ไม่ได้ทันที และ ${name} จะถูกออกจากระบบทุกเครื่อง`)) return;
       const r = await api(`/api/users/${b.dataset.userReset}/reset`, { method: 'POST' });
       usersState.secret = { username: r.user.username, password: r.password };
+    } else if (b.dataset.user2fa) {
+      if (!confirm(`ปิด 2FA ของ ${name}?\nตรวจให้แน่ใจก่อนว่าเป็น ${name} ตัวจริงที่ขอ · ${name} จะถูกออกจากระบบ และ login ด้วยรหัสผ่านอย่างเดียวได้จนกว่าจะเปิด 2FA ใหม่`)) return;
+      await api(`/api/users/${b.dataset.user2fa}/2fa-off`, { method: 'POST' });
     } else if (b.dataset.userDisable) {
       const disable = Boolean(b.dataset.disabled);
       if (disable && !confirm(`ระงับบัญชี ${name}?\n${name} จะถูกออกจากระบบทันทีและ login ไม่ได้จนกว่าจะเปิดใช้อีกครั้ง`)) return;
@@ -2442,6 +2548,11 @@ const AUDIT_TH = {
   user_create: 'เพิ่มผู้ใช้',
   user_update: 'แก้ผู้ใช้',
   user_reset: 'รีเซ็ตรหัสผ่าน',
+  '2fa_on': 'เปิด 2FA',
+  '2fa_off': 'ปิด 2FA ของตัวเอง',
+  '2fa_reset': 'ปิด 2FA ให้ผู้ใช้',
+  '2fa_require': 'บังคับใช้ 2FA',
+  backup_run: 'สำรองข้อมูล',
   user_delete: 'ลบผู้ใช้',
 };
 const auditState = { rows: [], total: 0 };
@@ -2467,6 +2578,36 @@ async function loadAudit(more = false) {
 }
 $('#audit-user').addEventListener('change', () => loadAudit());
 $('#audit-more').addEventListener('click', () => loadAudit(true));
+
+/* ---------- สำรองข้อมูล ---------- */
+const mb = (n) => (n < 1048576 ? `${fmtN(Math.max(1, Math.round(n / 1024)))} KB` : `${(n / 1048576).toFixed(1)} MB`);
+async function loadBackup() {
+  renderBackup(await api('/api/backup'));
+}
+function renderBackup(b) {
+  $('#backup-run').disabled = b.running;
+  $('#backup-run').textContent = b.running ? 'กำลังสำรอง…' : 'สำรองตอนนี้';
+  const rows = [
+    ['สำเร็จล่าสุด', b.last ? `${ago(b.last.ts)}${b.last.events != null ? ` · ${fmtN(b.last.events)} เหตุการณ์` : ''} · ${mb(b.last.size)}` : '<span class="muted">ยังไม่เคย — รอบแรกเริ่มหลังเปิดโปรแกรม 2 นาที</span>'],
+    ...(b.error ? [['รอบล่าสุดไม่สำเร็จ', `<b class="status-off">${esc(b.error)}</b>`]] : []),
+    ['รอบ', b.enabled ? `ทุก ${fmtN(b.everyHours)} ชั่วโมง · เก็บ ${fmtN(b.keep)} ชุดล่าสุด (มีอยู่ ${fmtN(b.count)})` : '<span class="status-off">ปิดอยู่</span> — สำรองเฉพาะตอนกดปุ่ม'],
+    ['เก็บที่', `<span class="mono">${esc(b.dir)}</span>`],
+  ];
+  $('#backup-body').innerHTML = `<dl class="info">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>
+    ${b.sameDisk ? '<div class="callout" style="margin-top:12px">สำเนาอยู่ไดรฟ์เดียวกับข้อมูลจริง — ดิสก์เสียหรือโดน ransomware จะหายพร้อมกัน ตั้ง <span class="mono">backup.dir</span> ใน config.json ไปที่เครื่องอื่นหรือ NAS</div>' : ''}
+    <p class="hint" style="margin:10px 0 0">ในสำเนามีค่าลับ (token แจ้งเตือน, API key) จำกัดคนเข้าถึงโฟลเดอร์นี้ · แก้รอบ จำนวนชุด และที่เก็บได้ที่ <span class="mono">backup</span> ใน config.json แล้วเริ่ม Sentinel ใหม่</p>`;
+}
+$('#backup-run').addEventListener('click', async (e) => {
+  e.target.disabled = true;
+  e.target.textContent = 'กำลังสำรอง…';
+  try {
+    renderBackup(await api('/api/backup/run', { method: 'POST' }));
+    toast({ title: 'สำรองข้อมูลแล้ว', color: 'var(--good)' });
+  } catch (err) {
+    toast({ title: 'สำรองข้อมูลไม่สำเร็จ', body: err.message, color: 'var(--sev-critical)' });
+    loadBackup().catch(() => {});
+  }
+});
 
 /* ---------- มีอะไรใหม่ ---------- */
 const whatsNewKey = () => `sentinel-whatsnew-${state.me?.username || ''}`;
@@ -2513,13 +2654,14 @@ const TOUR = [
   { el: cardOf('#feed'), title: 'ประวัติการโจมตี', text: 'ทุกเหตุการณ์ที่ตรวจพบ คลิกแถวเพื่อดูหลักฐานและวิธีป้องกัน · กรอง ค้นหา และส่งออก CSV ได้' },
   { el: () => $('#blocks-card'), title: 'IP ที่ถูกบล็อก', text: 'รายการ IP ที่ถูกบล็อกอยู่ทั้งแบบอัตโนมัติและบล็อกเอง · มีผลเฉพาะเว็บที่วางหลังตัวดักจับของ Sentinel' },
   { el: cardOf('#info'), title: 'สถานะระบบ', text: () => (scoped() ? 'ลูกค้าที่คุณดูแล ระยะเวลาที่เก็บประวัติ และเลขรุ่น' : 'Sentinel ตั้งค่าไว้อย่างไร แจ้งเตือนทางไหน เก็บประวัติกี่วัน และเป็นรุ่นอะไร') },
-  { el: () => $('#alerts-card'), title: 'ตั้งค่าการแจ้งเตือน', text: 'ส่งเข้าอีเมล Office 365, Discord, Telegram, LINE หรือ webhook · เมื่อมีลูกค้าแล้ว เลือกที่ "ช่องทางของ" เพื่อส่งของแต่ละรายไปคนละที่' },
+  { el: () => $('#alerts-card'), fresh: true, title: 'ตั้งค่าการแจ้งเตือน', text: 'ส่งเข้าอีเมล Office 365, Discord, Telegram, LINE หรือ webhook · เมื่อมีลูกค้าแล้ว เลือกที่ "ช่องทางของ" เพื่อส่งของแต่ละรายไปคนละที่ · server ที่เงียบเกินเวลาที่ตั้งไว้จะแจ้งด้วย' },
+  { el: () => $('#backup-card'), fresh: true, title: 'สำรองข้อมูล', text: 'สำรองให้เองทุกวัน · ควรตั้งที่เก็บไปเครื่องอื่น เผื่อเครื่องนี้เสียหรือโดน ransomware' },
   { el: () => $('#users-card'), title: 'ผู้ใช้และสิทธิ์', text: 'เพิ่มคนในทีม เลือกบทบาท และกำหนดที่ "ลูกค้าที่ดูแล" ว่าใครเห็นลูกค้ารายไหน' },
   { el: () => $('#audit-card'), title: 'บันทึกการใช้งาน', text: 'ใครทำอะไร เมื่อไร เช่น login บล็อก IP หรือแก้การตั้งค่า' },
   { el: () => $('#scan-card'), title: 'ตรวจความปลอดภัยเว็บ', text: () => (can('scan') ? 'ใส่ URL แล้วกด "ตรวจ" เพื่อดูว่าเว็บขาดการป้องกันอะไร เปิดหน้าเว็บตามปกติ ไม่ได้โจมตี' : 'ผลตรวจว่าเว็บขาดการป้องกันอะไร และวิธีแก้') },
   { el: () => $('#exploit-card'), title: 'ยิงทดสอบช่องโหว่', text: 'ยิงโจมตีจริงเพื่อพิสูจน์ว่าเจาะได้ไหม ใช้กับเครื่องทดสอบที่ได้รับอนุญาตเท่านั้น · ปิดไว้เป็นค่าเริ่มต้น' },
-  { el: () => $('#agents-card'), fresh: true, title: 'เชื่อมต่อ Server (Agent)', text: () => (can('agents') ? 'เพิ่ม server ลูกค้าที่นี่: สร้าง API key ของลูกค้า → ดาวน์โหลด agent → ดับเบิลคลิกบน server · ตารางบอกว่าเครื่องไหนออนไลน์ และซอฟต์แวร์ไหนบนเครื่องต้องอัปเดต' : 'server ที่ส่งข้อมูลเข้ามา เครื่องไหนขาดการติดต่อ และซอฟต์แวร์ไหนต้องอัปเดต') },
-  { el: () => $('#user-menu'), title: 'บัญชีของคุณ', text: 'เปลี่ยนรหัสผ่านและออกจากระบบ' },
+  { el: () => $('#agents-card'), title: 'เชื่อมต่อ Server (Agent)', text: () => (can('agents') ? 'เพิ่ม server ลูกค้าที่นี่: สร้าง API key ของลูกค้า → ดาวน์โหลด agent → ดับเบิลคลิกบน server · ตารางบอกว่าเครื่องไหนออนไลน์ และซอฟต์แวร์ไหนบนเครื่องต้องอัปเดต' : 'server ที่ส่งข้อมูลเข้ามา เครื่องไหนขาดการติดต่อ และซอฟต์แวร์ไหนต้องอัปเดต') },
+  { el: () => $('#user-menu'), fresh: true, title: 'บัญชีของคุณ', text: 'เปิด 2FA เปลี่ยนรหัสผ่าน และออกจากระบบ' },
   { el: () => $('#tour-open'), title: 'ดูทัวร์นี้อีกครั้ง', text: 'กดปุ่มนี้ได้ทุกเมื่อ' },
 ];
 let tour = null; // { steps, i, back: element ที่ focus อยู่ก่อนเปิด }
@@ -2638,6 +2780,7 @@ async function boot() {
   applyAuth(a);
   if (a.serverMode && !a.user) return showLogin();
   if (a.user?.mustChange) return showPassword(true);
+  if (a.user?.must2fa) return show2fa(true);
   const savedRange = storage(() => localStorage.getItem('sentinel-range'));
   if (savedRange && RANGE_TH[savedRange]) {
     state.range = savedRange;
@@ -2654,7 +2797,10 @@ async function boot() {
   await refreshAll();
   await loadNotifs();
   await loadCollector().catch(() => {});
-  if (can('settings')) loadAlerts().catch(() => {});
+  if (can('settings')) {
+    loadAlerts().catch(() => {});
+    loadBackup().catch(() => {});
+  }
   if (state.serverMode && can('users')) loadUsers().then(() => loadAudit()).catch(() => {});
   loadScans().catch(() => {});
   if (can('exploit')) loadExploit().catch(() => {});

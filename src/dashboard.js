@@ -25,6 +25,7 @@ import { createWebServer, dashboardTls } from './tls.js';
 import { resolveKey, listKeys, getKey, createKey, setKeyDisabled, deleteKey, sharedKeyEnabled, cleanCustomer } from './apikeys.js';
 import { VERSION, whatsNew } from './whatsnew.js';
 import * as auth from './auth.js';
+import { backupStatus, listBackups, runBackup } from './backup.js';
 
 const PUBLIC = path.join(ROOT, 'public');
 // CSP: โหลดสคริปต์ได้เฉพาะจาก Sentinel เอง — ถ้ามี payload XSS หลุดเข้ามา ก็รันสคริปต์จากที่อื่นไม่ได้
@@ -98,12 +99,13 @@ const WRITE_PERMS = [
   [/^\/api\/(kev|vulns)\/(refresh|read)$/, 'view'],
   [/^\/api\/(alerts|test-alert)$/, 'settings'],
   [/^\/api\/vulns\/watch$/, 'settings'],
+  [/^\/api\/backup\/run$/, 'settings'],
   [/^\/api\/users(\/|$)/, 'users'],
 ];
 const READ_PERMS = [
   [/^\/api\/(users|audit)$/, 'users'],
   [/^\/api\/keys$/, 'agents'],
-  [/^\/api\/alerts$/, 'settings'],
+  [/^\/api\/(alerts|backup)$/, 'settings'],
 ];
 function permFor(method, p) {
   const table = method === 'GET' || method === 'HEAD' ? READ_PERMS : WRITE_PERMS;
@@ -208,6 +210,7 @@ bus.on('session', (st) => broadcast('session', st));
 bus.on('vulnfeed', (v) => broadcast('vulnfeed', v));
 bus.on('sigfeed', (s) => broadcast('sigfeed', s));
 bus.on('exploit', (e) => broadcast('exploit', e));
+bus.on('backup', () => broadcast('backup', {}));
 setInterval(() => {
   for (const [res, c] of clients) if (streamAlive(res, c)) res.write(': ping\n\n');
 }, 25_000).unref();
@@ -242,7 +245,7 @@ export function ingestOne(item, appName, customer = '') {
 }
 
 /* ---------- router ---------- */
-const pubUser = (u) => u && { username: u.username, role: u.role, roleLabel: auth.ROLES[u.role]?.label || u.role, local: Boolean(u.local), mustChange: Boolean(u.mustChange), customers: auth.scopeOf(u) };
+const pubUser = (u) => u && { username: u.username, role: u.role, roleLabel: auth.ROLES[u.role]?.label || u.role, local: Boolean(u.local), mustChange: Boolean(u.mustChange), twofa: Boolean(u.twofa), must2fa: auth.serverMode() && !u.local && !u.twofa && auth.require2fa(), customers: auth.scopeOf(u) };
 const ROLE_INFO = Object.fromEntries(Object.entries(auth.ROLES).map(([k, v]) => [k, { label: v.label, perms: v.perms }]));
 
 async function route(req, res) {
@@ -303,14 +306,20 @@ async function route(req, res) {
   }
   if (p === '/api/login' && req.method === 'POST') {
     if (!server) return json(res, 400, { error: 'แอป desktop ไม่มีระบบ login (ใช้ได้เฉพาะโหมด server)' });
-    const { username, password } = await readJson(req, 8 * 1024);
+    const { username, password, code } = await readJson(req, 8 * 1024);
     try {
-      const r = await auth.login(username, password, { ip, ua: req.headers['user-agent'] });
-      auth.audit(r.user, 'login', { ip });
+      const r = await auth.login(username, password, { ip, ua: req.headers['user-agent'], code });
+      auth.audit(r.user, 'login', { ip, detail: r.second });
       return json(res, 200, { user: pubUser(r.user), perms: auth.permsOf(r.user) }, { 'set-cookie': auth.sessionCookie(r.token, r.maxAge) });
     } catch (err) {
+      // รหัสผ่านถูกแล้ว รอรหัส 2FA — ขั้นตอนปกติ ไม่ใช่ login พลาด
+      if (err.code === 'totp_required') return json(res, 401, { error: err.message, code: err.code });
       auth.audit({ username: String(username || '').slice(0, 64) || '-' }, 'login', { ip, ok: false, detail: err.message });
-      return json(res, err.status || 400, { error: err.message });
+      // รหัสผ่านถูกแต่รหัส 2FA ผิดหลายครั้ง = รหัสผ่านน่าจะหลุดไปแล้ว
+      if (err.code === 'totp_wrong' && err.tries === 3) {
+        record({ ip, source: 'sentinel', type: 'login_2fa_fail', severity: 'high', score: 0, ua: req.headers['user-agent'], evidence: `บัญชี ${err.username} ของ Sentinel: รหัสผ่านถูกต้อง แต่ใส่รหัส 2FA ผิด ${err.tries} ครั้ง\nถ้าไม่ใช่เจ้าของบัญชี แปลว่ารหัสผ่านหลุดแล้ว — เปลี่ยนรหัสผ่านทันที` });
+      }
+      return json(res, err.status || 400, { error: err.message, code: err.code === 'totp_wrong' ? err.code : undefined });
     }
   }
   if (p === '/api/logout' && req.method === 'POST') {
@@ -339,6 +348,31 @@ async function route(req, res) {
   }
   // รหัสผ่านชั่วคราว (admin สร้างให้ / รีเซ็ต) -> ต้องเปลี่ยนก่อนถึงจะใช้งานอื่นได้
   if (user.mustChange) return json(res, 403, { error: 'ต้องเปลี่ยนรหัสผ่านก่อนใช้งาน', code: 'must_change_password' });
+
+  /* ---------- 2FA ของตัวเอง ---------- */
+  if (p.startsWith('/api/me/2fa/') && req.method === 'POST') {
+    if (user.local) return json(res, 400, { error: 'แอป desktop ไม่มีระบบ login' });
+    const b = await readJson(req, 8 * 1024);
+    const what = p.slice('/api/me/2fa/'.length);
+    try {
+      if (what === 'setup') return json(res, 200, await auth.setup2fa(user, b.password));
+      if (what === 'enable') {
+        const codes = auth.enable2fa(user, b.code);
+        A('2fa_on');
+        return json(res, 200, { codes });
+      }
+      if (what === 'disable') {
+        await auth.disable2fa(user, b.password, b.code);
+        A('2fa_off');
+        return json(res, 200, { ok: true });
+      }
+    } catch (err) {
+      A(what === 'disable' ? '2fa_off' : '2fa_on', { ok: false, detail: err.message });
+      return json(res, err.status || 400, { error: err.message });
+    }
+    return json(res, 404, { error: 'not found' });
+  }
+  if (!user.local && !user.twofa && auth.require2fa()) return json(res, 403, { error: 'ต้องเปิด 2FA ก่อนใช้งาน', code: 'must_enable_2fa' });
 
   const need = permFor(req.method, p);
   if (!auth.can(user, need)) {
@@ -543,7 +577,7 @@ async function route(req, res) {
   }
   if (p.startsWith('/api/users')) {
     if (!server) return json(res, 400, { error: 'จัดการผู้ใช้ได้เฉพาะโหมด server (เวอร์ชัน Web)' });
-    if (p === '/api/users' && req.method === 'GET') return json(res, 200, { users: auth.listUsers(), roles: ROLE_INFO });
+    if (p === '/api/users' && req.method === 'GET') return json(res, 200, { users: auth.listUsers(), roles: ROLE_INFO, require2fa: auth.require2fa() });
     try {
       if (p === '/api/users' && req.method === 'POST') {
         const { username, role, customers } = await readJson(req, 64 * 1024);
@@ -551,7 +585,18 @@ async function route(req, res) {
         A('user_create', { target: r.user.username, detail: `บทบาท ${auth.ROLES[role].label}${r.user.customers ? `, ลูกค้า: ${r.user.customers.join(', ')}` : ''}` });
         return json(res, 200, r); // รหัสผ่านชั่วคราว แสดงครั้งเดียว
       }
-      const um = /^\/api\/users\/(\d+)(\/reset)?$/.exec(p);
+      if (p === '/api/users/require-2fa' && req.method === 'POST') {
+        const { enabled } = await readJson(req, 4096);
+        const on = auth.setRequire2fa(Boolean(enabled), user);
+        A('2fa_require', { detail: on ? 'บังคับทุกคน' : 'ไม่บังคับ' });
+        return json(res, 200, { require2fa: on });
+      }
+      const um = /^\/api\/users\/(\d+)(\/reset|\/2fa-off)?$/.exec(p);
+      if (um && um[2] === '/2fa-off' && req.method === 'POST') {
+        const u = auth.reset2fa(Number(um[1]), user);
+        A('2fa_reset', { target: u.username });
+        return json(res, 200, u);
+      }
       if (um && um[2] && req.method === 'POST') {
         const r = await auth.resetPassword(Number(um[1]));
         A('user_reset', { target: r.user.username });
@@ -691,6 +736,19 @@ async function route(req, res) {
     A('alert_test', { target: channel || 'ทุกช่องทาง', detail: customer && `ลูกค้า ${customer}` });
     return json(res, 200, await testAlert(channel, customer));
   }
+  /* ---------- สำรองข้อมูล ---------- */
+  if (p === '/api/backup' && req.method === 'GET') return json(res, 200, { ...backupStatus(), files: listBackups().slice(0, 10) });
+  if (p === '/api/backup/run' && req.method === 'POST') {
+    try {
+      const st = await runBackup();
+      A('backup_run', { detail: st.last?.file });
+      return json(res, 200, { ...st, files: listBackups().slice(0, 10) });
+    } catch (err) {
+      A('backup_run', { ok: false, detail: err.message });
+      return json(res, 500, { error: err.message });
+    }
+  }
+
   if (p === '/api/alerts' && req.method === 'GET') return json(res, 200, alertSettings());
   if (p === '/api/alerts' && req.method === 'POST') {
     // บังคับ JSON: เว็บอื่นส่งฟอร์มข้ามโดเมนมาแก้ปลายทางแจ้งเตือนไม่ได้ (เบราว์เซอร์ต้องขอ preflight ก่อน ซึ่งเราไม่อนุญาต)
@@ -699,7 +757,7 @@ async function route(req, res) {
       const body = await readJson(req);
       const st = saveAlertSettings(body);
       // บันทึกแค่ว่าแก้ช่องทางไหน — ไม่บันทึกค่า (มี secret)
-      A('alerts_save', { target: typeof body.customer === 'string' ? body.customer : '', detail: [...Object.keys(body.channels || {}), ...(body.clear || []).map((c) => `ลบ ${c}`), body.minSeverity && 'ค่ารวม', body.only !== undefined && (body.only ? 'ส่งเฉพาะช่องทางของลูกค้า' : 'ส่งช่องทางกลางด้วย'), body.remove && 'ลบช่องทางของลูกค้าทั้งหมด'].filter(Boolean).join(', ') });
+      A('alerts_save', { target: typeof body.customer === 'string' ? body.customer : '', detail: [...Object.keys(body.channels || {}), ...(body.clear || []).map((c) => `ลบ ${c}`), (body.minSeverity || body.agentSilentMin !== undefined) && 'ค่ารวม', body.only !== undefined && (body.only ? 'ส่งเฉพาะช่องทางของลูกค้า' : 'ส่งช่องทางกลางด้วย'), body.remove && 'ลบช่องทางของลูกค้าทั้งหมด'].filter(Boolean).join(', ') });
       bus.emit('config', { alerts: true });
       return json(res, 200, st);
     } catch (err) {

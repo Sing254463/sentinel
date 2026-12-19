@@ -16,7 +16,8 @@
   "server": {
     "enabled": false,
     "behindProxy": false,
-    "sessionHours": 12
+    "sessionHours": 12,
+    "require2fa": false
   },
   "tls": {
     "certFile": "",
@@ -51,6 +52,7 @@
   "alerts": {
     "minSeverity": "high",
     "cooldownSec": 300,
+    "agentSilentMin": 10,
     "office365": { "tenantId": "", "clientId": "", "clientSecret": "", "from": "", "to": [], "minSeverity": "" },
     "discord": { "webhookUrl": "" },
     "telegram": { "botToken": "", "chatId": "" },
@@ -64,6 +66,12 @@
     "dbPath": "data/sentinel.db",
     "retentionDays": 90,
     "auditRetentionDays": 365
+  },
+  "backup": {
+    "enabled": true,
+    "dir": "data/backups",
+    "everyHours": 24,
+    "keep": 7
   },
   "simulation": {
     "allowSpoofedIpFromLoopback": true

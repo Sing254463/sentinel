@@ -13,6 +13,8 @@ const SEV_COLOR = { low: '#2a78d6', medium: '#c98a00', high: '#e0621b', critical
 const ACTION_TH = { blocked: 'บล็อกแล้ว', logged: 'บันทึกไว้ (ไม่ได้บล็อก)', honeypot: 'ติดกับดัก', allowed: 'ปล่อยผ่าน' };
 const SEVERITIES = ['low', 'medium', 'high', 'critical'];
 
+const NOT_BLOCKABLE = /^(?:vulnerable_software|agent_|ransom_|backup_|login_2fa_)/;
+
 const cooldown = new Map(); // key -> { t: เวลาที่ส่งล่าสุด, sev: ระดับที่ส่งล่าสุด }
 
 /* ---------- ช่องทางแจ้งเตือน ----------
@@ -222,10 +224,10 @@ function formatEvent(ev) {
     `${SEV_ICON[ev.severity] || '⚠️'} Sentinel: ตรวจพบ ${labelOf(ev.type)} (ระดับ${SEV_TH[ev.severity] || ev.severity})`,
     ...kevLine(ev),
     ...(ev.ip && ev.ip !== '-' ? [`IP: ${ev.ip}`] : []),
-    ...(ev.evidence && (!ev.path || ev.type === 'compromise_chain') ? [`รายละเอียด: ${String(ev.evidence).slice(0, ev.type === 'vulnerable_software' ? 1400 : 400)}`] : []),
+    ...(ev.evidence && (!ev.path || ev.type === 'compromise_chain') ? [`รายละเอียด: ${String(ev.evidence).slice(0, /^(?:vulnerable_software|agent_|ransom_)/.test(ev.type) ? 1400 : 400)}`] : []),
     ...(req ? [`คำขอ: ${req}`] : []),
-    // ซอฟต์แวร์ที่ต้องอัปเดตไม่ใช่การโจมตี — "ไม่ได้บล็อก" จะทำให้เข้าใจผิด
-    ...(ev.type === 'vulnerable_software' ? [] : [`การตอบสนอง: ${ACTION_TH[ev.action] || ev.action || '-'}`]),
+    // เรื่องที่ไม่ใช่คำขอเว็บ (ซอฟต์แวร์เก่า, agent เงียบ, สำรองไม่สำเร็จ, เหตุบนเครื่อง) ไม่มีอะไรให้บล็อก — "ไม่ได้บล็อก" จะทำให้เข้าใจผิด
+    ...(NOT_BLOCKABLE.test(ev.type) ? [] : [`การตอบสนอง: ${ACTION_TH[ev.action] || ev.action || '-'}`]),
     ...(ev.customer ? [`ลูกค้า: ${ev.customer}`] : []),
     `แหล่งข้อมูล: ${ev.source || '-'}`,
     `เวลา: ${new Date(ev.ts).toLocaleString('th-TH')}`,
@@ -269,6 +271,11 @@ export function alertEvent(ev) {
 export function alertBlock(block) {
   const until = block.expires ? new Date(block.expires).toLocaleString('th-TH') : 'ถาวร';
   dispatch(`⛔ Sentinel: บล็อก IP ${block.ip} อัตโนมัติ\nเหตุผล: ${block.reason}\nถึง: ${until}`, { kind: 'block', block }, 'high');
+}
+
+/** ข้อความที่ต้องส่งแม้ตัวเหตุการณ์จะระดับต่ำ เช่น agent กลับมาแล้ว — ไปช่องทางเดียวกับที่เคยแจ้งของลูกค้ารายนั้น */
+export function alertNotice(text, payload, severity, customer = '') {
+  dispatch(text, { ...payload, text }, severity, routesFor(customer));
 }
 
 // ข่าวช่องโหว่ใหม่ที่ตรงกับซอฟต์แวร์ที่เฝ้าไว้ (จาก vulnfeed.js) — ส่งรวมเป็นข้อความเดียวต่อรอบอัปเดต
@@ -337,6 +344,7 @@ export function alertSettings() {
   return {
     minSeverity: config.alerts.minSeverity,
     cooldownSec: config.alerts.cooldownSec,
+    agentSilentMin: Number(config.alerts.agentSilentMin) || 0,
     channels: viewChannels((name) => chanCfg(name)),
     customers: customerList().map((c) => ({ name: c.name, only: Boolean(c.only), channels: viewChannels((name) => c[name] || {}, c.name) })),
     newCustomer: { only: false, channels: viewChannels(() => ({}), '/') }, // ลูกค้าที่ยังไม่ได้ตั้ง ('/' ไม่มีทางเป็นชื่อลูกค้า)
@@ -413,6 +421,11 @@ export function saveAlertSettings(body = {}) {
     if (!Number.isInteger(n) || n < 0 || n > 86400) throw new Error('ระยะกันแจ้งซ้ำต้องเป็น 0–86400 วินาที');
     updates.push([['alerts', 'cooldownSec'], n]);
   }
+  if (body.agentSilentMin !== undefined) {
+    const n = Number(body.agentSilentMin);
+    if (!Number.isInteger(n) || (n !== 0 && (n < 3 || n > 1440))) throw new Error('เวลาที่ถือว่า agent เงียบต้องเป็น 3–1440 นาที หรือ 0 = ไม่แจ้ง');
+    updates.push([['alerts', 'agentSilentMin'], n]);
+  }
   updates.push(...channelUpdates(body).map(([name, f, v]) => [['alerts', name, f], v]));
   // ตรวจครบทุกค่าก่อน แล้วค่อยเขียน — ไม่ให้ไฟล์ตั้งค่าค้างครึ่ง ๆ เมื่อมีค่าผิด
   for (const [keyPath, value] of updates) updateConfig(keyPath, value);
@@ -422,7 +435,7 @@ export function saveAlertSettings(body = {}) {
 
 function saveCustomerAlerts(body) {
   const customer = cleanCustomer(body.customer);
-  if (body.minSeverity !== undefined || body.cooldownSec !== undefined) throw new Error('ค่ารวมตั้งแยกต่อลูกค้าไม่ได้ — ตั้งระดับที่แต่ละช่องทางแทน');
+  if (body.minSeverity !== undefined || body.cooldownSec !== undefined || body.agentSilentMin !== undefined) throw new Error('ค่ารวมตั้งแยกต่อลูกค้าไม่ได้ — ตั้งระดับที่แต่ละช่องทางแทน');
   if (body.only !== undefined && typeof body.only !== 'boolean') throw new Error('only ต้องเป็น true หรือ false');
   const updates = channelUpdates(body);
   const rest = customerList().filter((c) => c.name !== customer);
