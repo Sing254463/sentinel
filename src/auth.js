@@ -5,7 +5,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { promisify } from 'node:util';
 import { HOME, config } from './config.js';
-import { db } from './db.js';
+import { addColumn, db } from './db.js';
+import { cleanCustomer } from './apikeys.js';
 import { dashboardTls } from './tls.js';
 
 const scrypt = promisify(crypto.scrypt);
@@ -19,7 +20,8 @@ db.exec(`
     disabled    INTEGER NOT NULL DEFAULT 0,
     must_change INTEGER NOT NULL DEFAULT 1,
     created     INTEGER NOT NULL,
-    last_login  INTEGER
+    last_login  INTEGER,
+    customers   TEXT                -- JSON รายชื่อลูกค้าที่ดูแล · NULL = เห็นทุกลูกค้า
   );
   CREATE TABLE IF NOT EXISTS sessions (
     id      TEXT    PRIMARY KEY,
@@ -44,6 +46,8 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 `);
 
+addColumn('users', 'customers', 'TEXT'); // ฐานข้อมูลจากรุ่นก่อน v0.6.0
+
 /* ---------- บทบาท ----------
    view     ดูแดชบอร์ด / เหตุการณ์ / รายงาน
    defend   บล็อก/ปลดบล็อก IP, สลับโหมดบล็อก
@@ -63,10 +67,44 @@ export const ALL_PERMS = ROLES.admin.perms;
 /** โหมด server เปิดอยู่หรือไม่ (แอป desktop ไม่ใช้โหมดนี้แม้ตั้งไว้ใน config) */
 export const serverMode = () => Boolean(config.server?.enabled) && !process.env.SENTINEL_DESKTOP;
 
-export const LOCAL_USER = Object.freeze({ id: 0, username: 'local', role: 'admin', local: true, mustChange: false });
+export const LOCAL_USER = Object.freeze({ id: 0, username: 'local', role: 'admin', local: true, mustChange: false, customers: null });
 
-export const can = (user, perm) => Boolean(user && ROLES[user.role]?.perms.includes(perm));
-export const permsOf = (user) => (user && ROLES[user.role]?.perms) || [];
+/* ---------- ขอบเขตลูกค้า ----------
+   ผู้ใช้ที่จำกัดลูกค้า เห็นเฉพาะข้อมูลของลูกค้าที่ดูแล และทำได้เฉพาะเรื่องที่แยกตามลูกค้าได้
+   ตัดสิทธิ์ที่มีผลทั้งระบบ: defend (บล็อก IP / สลับโหมด), exploit (สถานะการยิงใช้ร่วมกัน), settings, users */
+const SCOPED_PERMS = ['view', 'agents', 'scan'];
+
+/** รายชื่อลูกค้าที่ผู้ใช้เห็นได้ — null = ทุกลูกค้า (admin เห็นทั้งหมดเสมอ) */
+export const scopeOf = (user) => (!user || user.role === 'admin' ? null : (user.customers ?? null));
+export const inScope = (user, customer) => {
+  const scope = scopeOf(user);
+  return scope === null || (Boolean(customer) && scope.includes(customer));
+};
+
+export const permsOf = (user) => {
+  const perms = (user && ROLES[user.role]?.perms) || [];
+  return scopeOf(user) === null ? perms : perms.filter((p) => SCOPED_PERMS.includes(p));
+};
+export const can = (user, perm) => permsOf(user).includes(perm);
+
+// ค่าที่อ่านไม่ได้ = ไม่เห็นลูกค้ารายไหนเลย (ไม่ใช่เห็นทั้งหมด)
+function parseCustomers(s) {
+  if (s == null) return null;
+  try {
+    const v = JSON.parse(s);
+    return Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x) : [];
+  } catch {
+    return [];
+  }
+}
+function cleanCustomers(v) {
+  if (v === null) return null;
+  if (!Array.isArray(v)) throw new AuthError('รายชื่อลูกค้าไม่ถูกต้อง');
+  const list = [...new Set(v.map(cleanCustomer))];
+  if (!list.length) throw new AuthError('เลือกลูกค้าอย่างน้อย 1 ราย หรือเลือก "ทุกลูกค้า"');
+  if (list.length > 500) throw new AuthError('เลือกลูกค้าได้ไม่เกิน 500 ราย');
+  return list;
+}
 
 /* ---------- รหัสผ่าน ---------- */
 const SCRYPT = { N: 16384, r: 8, p: 1 };
@@ -100,7 +138,7 @@ const USERNAME_RE = /^[A-Za-z0-9._@-]{3,64}$/;
 
 /* ---------- ผู้ใช้ ---------- */
 const pub = (u) =>
-  u && { id: u.id, username: u.username, role: u.role, disabled: Boolean(u.disabled), mustChange: Boolean(u.must_change), created: u.created, lastLogin: u.last_login };
+  u && { id: u.id, username: u.username, role: u.role, disabled: Boolean(u.disabled), mustChange: Boolean(u.must_change), created: u.created, lastLogin: u.last_login, customers: u.role === 'admin' ? null : parseCustomers(u.customers) };
 
 export function listUsers() {
   return db.prepare('SELECT * FROM users ORDER BY username').all().map(pub);
@@ -116,19 +154,23 @@ class AuthError extends Error {
   }
 }
 
-/** เพิ่มผู้ใช้ — คืนรหัสผ่านชั่วคราว (ผู้ใช้ต้องเปลี่ยนตอน login ครั้งแรก) */
-export async function createUser(username, role) {
+/** เพิ่มผู้ใช้ — คืนรหัสผ่านชั่วคราว (ผู้ใช้ต้องเปลี่ยนตอน login ครั้งแรก) · customers: null = เห็นทุกลูกค้า */
+export async function createUser(username, role, customers = null) {
   username = String(username || '').trim();
   if (!USERNAME_RE.test(username)) throw new AuthError('ชื่อผู้ใช้ต้องยาว 3–64 ตัว ใช้ได้เฉพาะ a-z 0-9 . _ - @');
   if (!ROLES[role]) throw new AuthError('บทบาทไม่ถูกต้อง');
   if (db.prepare('SELECT 1 FROM users WHERE username = ?').get(username)) throw new AuthError(`มีผู้ใช้ชื่อ ${username} อยู่แล้ว`);
+  const scope = cleanCustomers(customers);
+  if (scope && role === 'admin') throw new AuthError('Admin เห็นทุกลูกค้าเสมอ — จำกัดลูกค้าได้กับบทบาทอื่น');
   const password = tempPassword();
-  const r = db.prepare('INSERT INTO users(username, pass, role, must_change, created) VALUES(?, ?, ?, 1, ?)').run(username, await hashPassword(password), role, Date.now());
+  const r = db
+    .prepare('INSERT INTO users(username, pass, role, must_change, created, customers) VALUES(?, ?, ?, 1, ?, ?)')
+    .run(username, await hashPassword(password), role, Date.now(), scope && JSON.stringify(scope));
   return { user: pub(getUser(Number(r.lastInsertRowid))), password };
 }
 
-/** แก้บทบาท / ระงับบัญชี — กันไม่ให้ระบบเหลือ admin ที่ใช้งานได้ 0 คน */
-export function updateUser(id, { role, disabled }, actor) {
+/** แก้บทบาท / ลูกค้าที่ดูแล / ระงับบัญชี — กันไม่ให้ระบบเหลือ admin ที่ใช้งานได้ 0 คน */
+export function updateUser(id, { role, disabled, customers }, actor) {
   const u = getUser(id);
   if (!u) throw new AuthError('ไม่พบผู้ใช้', 404);
   if (role !== undefined && !ROLES[role]) throw new AuthError('บทบาทไม่ถูกต้อง');
@@ -137,9 +179,15 @@ export function updateUser(id, { role, disabled }, actor) {
   const nextDisabled = disabled === undefined ? Boolean(u.disabled) : Boolean(disabled);
   const losesAdmin = u.role === 'admin' && !u.disabled && (nextRole !== 'admin' || nextDisabled);
   if (losesAdmin && activeAdmins() <= 1) throw new AuthError('ต้องมี admin ที่ใช้งานได้อย่างน้อย 1 คน');
-  db.prepare('UPDATE users SET role = ?, disabled = ? WHERE id = ?').run(nextRole, nextDisabled ? 1 : 0, id);
-  // เปลี่ยนสิทธิ์/ระงับ -> ตัด session เดิมทันที ให้ login ใหม่ด้วยสิทธิ์ใหม่
-  if (nextRole !== u.role || nextDisabled) killSessions(id);
+  let nextScope = customers === undefined ? parseCustomers(u.customers) : cleanCustomers(customers);
+  if (nextRole === 'admin') {
+    if (customers) throw new AuthError('Admin เห็นทุกลูกค้าเสมอ — จำกัดลูกค้าได้กับบทบาทอื่น');
+    nextScope = null;
+  }
+  const scopeJson = nextScope && JSON.stringify(nextScope);
+  db.prepare('UPDATE users SET role = ?, disabled = ?, customers = ? WHERE id = ?').run(nextRole, nextDisabled ? 1 : 0, scopeJson, id);
+  // เปลี่ยนสิทธิ์/ลูกค้าที่ดูแล/ระงับ -> ตัด session เดิมทันที ให้ login ใหม่ด้วยสิทธิ์ใหม่
+  if (nextRole !== u.role || nextDisabled || scopeJson !== (u.customers ?? null)) killSessions(id);
   return pub(getUser(id));
 }
 
@@ -255,8 +303,10 @@ function killSessions(userId) {
 }
 
 const sessionStmt = db.prepare(
-  `SELECT u.id, u.username, u.role, u.disabled, u.must_change, s.expires FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ?`,
+  `SELECT u.id, u.username, u.role, u.disabled, u.must_change, u.customers, s.expires FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ?`,
 );
+
+const aliveStmt = db.prepare('SELECT u.disabled, s.expires FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ?');
 
 /** ผู้ใช้จาก cookie ของคำขอ (null = ยังไม่ login / หมดอายุ) */
 export function sessionUser(token) {
@@ -267,7 +317,13 @@ export function sessionUser(token) {
     logout(token);
     return null;
   }
-  return { id: row.id, username: row.username, role: row.role, mustChange: Boolean(row.must_change), sid: sha(token) };
+  return { id: row.id, username: row.username, role: row.role, mustChange: Boolean(row.must_change), customers: parseCustomers(row.customers), sid: sha(token) };
+}
+
+/** session นี้ยังใช้ได้อยู่ไหม — ใช้กับการเชื่อมต่อที่เปิดค้าง (SSE) ซึ่งตรวจสิทธิ์แค่ตอนเริ่ม */
+export function sessionAlive(sid) {
+  const row = aliveStmt.get(sid);
+  return Boolean(row && !row.disabled && row.expires >= Date.now());
 }
 
 export function cookieToken(req) {

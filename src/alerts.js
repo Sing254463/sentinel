@@ -2,6 +2,7 @@ import os from 'node:os';
 import { config, updateConfig } from './config.js';
 import { runtime } from './bus.js';
 import { SEV_RANK, cvesForRules } from './detector.js';
+import { cleanCustomer } from './apikeys.js';
 import { kevEntry } from './kev.js';
 import { labelOf } from './defense.js';
 import { mitreFor, mitreLine } from './mitre.js';
@@ -25,6 +26,7 @@ const toList = (v) =>
 const CHANNELS = {
   office365: {
     label: 'Office 365 (อีเมล)',
+    dest: 'to',
     fields: ['tenantId', 'clientId', 'clientSecret', 'from', 'to', 'minSeverity'],
     secrets: ['clientSecret'],
     ready: (c) => Boolean(c.tenantId && c.clientId && c.clientSecret && c.from && toList(c.to).length),
@@ -32,6 +34,7 @@ const CHANNELS = {
   },
   discord: {
     label: 'Discord',
+    dest: 'webhookUrl',
     fields: ['webhookUrl', 'minSeverity'],
     secrets: ['webhookUrl'],
     ready: (c) => Boolean(c.webhookUrl),
@@ -39,6 +42,7 @@ const CHANNELS = {
   },
   telegram: {
     label: 'Telegram',
+    dest: 'chatId',
     fields: ['botToken', 'chatId', 'minSeverity'],
     secrets: ['botToken'],
     ready: (c) => Boolean(c.botToken && c.chatId),
@@ -46,6 +50,7 @@ const CHANNELS = {
   },
   line: {
     label: 'LINE',
+    dest: 'to',
     fields: ['channelAccessToken', 'to', 'minSeverity'],
     secrets: ['channelAccessToken'],
     ready: (c) => Boolean(c.channelAccessToken && c.to),
@@ -56,6 +61,7 @@ const CHANNELS = {
   },
   webhook: {
     label: 'Webhook (JSON)',
+    dest: 'url',
     fields: ['url', 'minSeverity'],
     secrets: ['url'],
     ready: (c) => Boolean(c.url),
@@ -63,15 +69,52 @@ const CHANNELS = {
   },
 };
 
-const chanCfg = (name) => config.alerts[name] || {};
-const chanMin = (name) => (SEV_RANK[chanCfg(name).minSeverity] ? chanCfg(name).minSeverity : config.alerts.minSeverity);
+/* ---------- ช่องทางของลูกค้าแต่ละราย ----------
+   config.alerts.customers = [{ name, only, <ช่องทาง>: {…} }] — เก็บเป็นรายการ ไม่ใช้ชื่อลูกค้าเป็น key ของ object
+   (ชื่ออย่าง "__proto__" เป็นชื่อลูกค้าที่ใช้ได้ แต่เป็น key ไม่ได้)
+   ช่องที่เว้นว่างใช้ค่าเดียวกับช่องทางกลาง เช่น LINE ใช้บอตตัวเดิมแต่ส่งคนละกลุ่ม
+   ยกเว้นปลายทาง (dest) ที่ต้องใส่เอง — ไม่งั้นช่องทางนั้นถือว่าลูกค้ารายนี้ไม่ได้ใช้ */
+const customerList = () => (Array.isArray(config.alerts.customers) ? config.alerts.customers.filter((c) => c && typeof c.name === 'string') : []);
+const customerCfg = (customer) => (customer ? customerList().find((c) => c.name === customer) : undefined);
+export const alertCustomers = () => customerList().map((c) => c.name);
 
-function readyChannels() {
-  return Object.entries(CHANNELS).filter(([name, ch]) => ch.ready(chanCfg(name)));
+const filled = (v) => (Array.isArray(v) ? v.length > 0 : v !== undefined && v !== null && v !== '');
+
+/** ค่าที่ใช้ส่งจริงของช่องทางหนึ่ง — customer '' = ช่องทางกลาง */
+function chanCfg(name, customer = '') {
+  const central = config.alerts[name] || {};
+  if (!customer) return central;
+  const own = customerCfg(customer)?.[name] || {};
+  const out = {};
+  for (const f of CHANNELS[name].fields) {
+    if (filled(own[f])) out[f] = own[f];
+    else if (f !== CHANNELS[name].dest && f !== 'minSeverity') out[f] = central[f];
+  }
+  return out;
+}
+const minOf = (c) => (SEV_RANK[c.minSeverity] ? c.minSeverity : config.alerts.minSeverity);
+
+/** ช่องทางที่ตั้งค่าครบ -> [{ name, ch, cfg }] */
+function readyChannels(customer = '') {
+  return Object.entries(CHANNELS)
+    .map(([name, ch]) => ({ name, ch, cfg: chanCfg(name, customer) }))
+    .filter(({ ch, cfg }) => ch.ready(cfg));
+}
+
+/** เหตุการณ์ของลูกค้ารายนี้ต้องส่งไปช่องทางไหนบ้าง */
+function routesFor(customer) {
+  const central = readyChannels();
+  const own = customer ? readyChannels(customer) : [];
+  if (!own.length) return central; // ไม่ได้ตั้งของตัวเอง (หรือตั้งไม่ครบ) -> ช่องทางกลาง ไม่ให้การแจ้งเตือนหายเงียบ
+  if (customerCfg(customer).only) return own;
+  // ปลายทางเดียวกับช่องทางกลาง -> ส่งครั้งเดียว
+  const dest = ({ name, ch, cfg }) => `${name}|${toList(cfg[ch.dest]).sort().join(',').toLowerCase()}`;
+  const seen = new Set(own.map(dest));
+  return [...own, ...central.filter((r) => !seen.has(dest(r)))];
 }
 
 export function configuredChannels() {
-  return readyChannels().map(([name]) => name);
+  return readyChannels().map(({ name }) => name);
 }
 
 async function post(url, payload, headers = {}) {
@@ -182,6 +225,7 @@ function formatEvent(ev) {
     ...(ev.evidence && (!ev.path || ev.type === 'compromise_chain') ? [`รายละเอียด: ${String(ev.evidence).slice(0, 400)}`] : []),
     ...(req ? [`คำขอ: ${req}`] : []),
     `การตอบสนอง: ${ACTION_TH[ev.action] || ev.action || '-'}`,
+    ...(ev.customer ? [`ลูกค้า: ${ev.customer}`] : []),
     `แหล่งข้อมูล: ${ev.source || '-'}`,
     `เวลา: ${new Date(ev.ts).toLocaleString('th-TH')}`,
     mitreLine(ev),
@@ -190,11 +234,11 @@ function formatEvent(ev) {
     .join('\n');
 }
 
-function dispatch(text, payload, severity) {
+function dispatch(text, payload, severity, routes = readyChannels()) {
   const msg = { text, payload, severity };
-  for (const [name, ch] of readyChannels()) {
-    if (SEV_RANK[severity] < SEV_RANK[chanMin(name)]) continue;
-    ch.send(chanCfg(name), msg)
+  for (const { name, ch, cfg } of routes) {
+    if (SEV_RANK[severity] < SEV_RANK[minOf(cfg)]) continue;
+    ch.send(cfg, msg)
       .then(() => runtime.alertsSent++)
       .catch((err) => {
         runtime.alertErrors++;
@@ -205,10 +249,12 @@ function dispatch(text, payload, severity) {
 
 export function alertEvent(ev) {
   // ระดับต่ำสุดที่มีช่องทางใดช่องทางหนึ่งรับ — ต่ำกว่านี้ไม่มีใครรับ ไม่ต้องนับ cooldown
-  const floor = Math.min(...readyChannels().map(([name]) => SEV_RANK[chanMin(name)]));
+  const routes = routesFor(ev.customer);
+  const floor = Math.min(...routes.map(({ cfg }) => SEV_RANK[minOf(cfg)]));
   if (!(SEV_RANK[ev.severity] >= floor)) return;
   // เหตุการณ์ระดับเครื่อง (ไม่มี IP) แยกตามเครื่อง + รายละเอียดบรรทัดแรก (เช่นชื่อไฟล์) ไม่งั้นไฟล์คนละไฟล์จะกันกันเอง
-  const key = ev.ip && ev.ip !== '-' ? `${ev.ip}|${ev.type}` : `${ev.source}|${ev.type}|${String(ev.evidence || '').split('\n')[0]}`;
+  // แยกตามลูกค้าด้วย: IP เดียวกันโจมตีลูกค้าสองราย ต้องแจ้งทั้งสองราย
+  const key = ev.ip && ev.ip !== '-' ? `${ev.customer || ''}/${ev.ip}|${ev.type}` : `${ev.source}|${ev.type}|${String(ev.evidence || '').split('\n')[0]}`;
   const now = Date.now();
   const win = config.alerts.cooldownSec * 1000;
   const prev = cooldown.get(key);
@@ -216,7 +262,7 @@ export function alertEvent(ev) {
   if (prev && now - prev.t < win && SEV_RANK[ev.severity] <= SEV_RANK[prev.sev]) return;
   cooldown.set(key, { t: now, sev: ev.severity });
   if (cooldown.size > 5000) for (const [k, v] of cooldown) if (now - v.t > win) cooldown.delete(k);
-  dispatch(formatEvent(ev), { kind: 'event', event: { ...ev, mitre: mitreFor(ev).map((t) => t.id) } }, ev.severity);
+  dispatch(formatEvent(ev), { kind: 'event', event: { ...ev, mitre: mitreFor(ev).map((t) => t.id) } }, ev.severity, routes);
 }
 
 export function alertBlock(block) {
@@ -229,19 +275,20 @@ export function alertVulns(text, items) {
   dispatch(text, { kind: 'vulns', items }, items.some((v) => v.exploited) ? 'critical' : 'high');
 }
 
-/** ส่งข้อความทดสอบ — ระบุ channel เพื่อทดสอบช่องทางเดียว ไม่ระบุ = ทุกช่องทางที่ตั้งค่าครบ */
-export async function testAlert(channel) {
-  const text = '✅ Sentinel: ทดสอบการแจ้งเตือน\nถ้าเห็นข้อความนี้แสดงว่าตั้งค่าถูกต้อง';
+/** ส่งข้อความทดสอบ — ระบุ channel เพื่อทดสอบช่องทางเดียว ไม่ระบุ = ทุกช่องทางที่ตั้งค่าครบ · customer = ช่องทางของลูกค้ารายนั้น */
+export async function testAlert(channel, customer = '') {
+  const text = `✅ Sentinel: ทดสอบการแจ้งเตือน${customer ? ` (ลูกค้า: ${customer})` : ''}\nถ้าเห็นข้อความนี้แสดงว่าตั้งค่าถูกต้อง`;
   const msg = { text, payload: { kind: 'test', text }, severity: 'high' };
   const results = {};
   for (const [name, ch] of Object.entries(CHANNELS)) {
     if (channel && name !== channel) continue;
-    if (!ch.ready(chanCfg(name))) {
+    const cfg = chanCfg(name, customer);
+    if (!ch.ready(cfg)) {
       if (channel) results[name] = 'ยังกรอกข้อมูลไม่ครบ';
       continue;
     }
     try {
-      await ch.send(chanCfg(name), msg);
+      await ch.send(cfg, msg);
       results[name] = 'ok';
     } catch (err) {
       results[name] = err.message;
@@ -264,19 +311,35 @@ function mask(field, value) {
   return { set: true, masked: `••••${String(value).slice(-4)}` };
 }
 
-export function alertSettings() {
+/** @param {(name: string) => object} get ค่าที่เก็บไว้ของช่องทาง · customer = '' ช่องทางกลาง */
+function viewChannels(get, customer = '') {
   const channels = {};
   for (const [name, ch] of Object.entries(CHANNELS)) {
-    const c = chanCfg(name);
+    const c = get(name);
     const fields = {};
     for (const f of ch.fields) {
       if (ch.secrets.includes(f)) fields[f] = mask(f, c[f]);
       else if (f === 'to' && name === 'office365') fields[f] = toList(c[f]).join(', ');
       else fields[f] = c[f] ?? '';
     }
-    channels[name] = { label: ch.label, ready: ch.ready(c), fields };
+    channels[name] = { label: ch.label, ready: ch.ready(chanCfg(name, customer)), fields };
+    if (customer) {
+      channels[name].dest = ch.dest;
+      // ช่องที่เว้นว่างไว้แล้วจะใช้ค่าของช่องทางกลาง (บอกแค่ว่ามี ไม่ส่งค่า)
+      channels[name].inherits = ch.fields.filter((f) => f !== ch.dest && f !== 'minSeverity' && !filled(c[f]) && filled(config.alerts[name]?.[f]));
+    }
   }
-  return { minSeverity: config.alerts.minSeverity, cooldownSec: config.alerts.cooldownSec, channels };
+  return channels;
+}
+
+export function alertSettings() {
+  return {
+    minSeverity: config.alerts.minSeverity,
+    cooldownSec: config.alerts.cooldownSec,
+    channels: viewChannels((name) => chanCfg(name)),
+    customers: customerList().map((c) => ({ name: c.name, only: Boolean(c.only), channels: viewChannels((name) => c[name] || {}, c.name) })),
+    newCustomer: { only: false, channels: viewChannels(() => ({}), '/') }, // ลูกค้าที่ยังไม่ได้ตั้ง ('/' ไม่มีทางเป็นชื่อลูกค้า)
+  };
 }
 
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -335,8 +398,10 @@ const VALIDATE = {
  * บันทึกค่าตั้งการแจ้งเตือนจากแดชบอร์ด
  * body = { minSeverity?, cooldownSec?, channels?: { [name]: { field: value } }, clear?: [name] }
  * ค่าลับที่ส่งมาเป็นค่าว่าง = ไม่เปลี่ยน (หน้าเว็บไม่รู้ค่าเดิม) · ลบทั้งช่องทางด้วย clear
+ * ช่องทางของลูกค้า: { customer, only?, channels?, clear?, remove? } — remove = ลบช่องทางของลูกค้ารายนั้นทั้งหมด
  */
 export function saveAlertSettings(body = {}) {
+  if (body.customer !== undefined) return saveCustomerAlerts(body);
   const updates = [];
   if (body.minSeverity !== undefined) {
     if (!SEVERITIES.includes(body.minSeverity)) throw new Error('ระดับการแจ้งเตือนไม่ถูกต้อง');
@@ -347,10 +412,37 @@ export function saveAlertSettings(body = {}) {
     if (!Number.isInteger(n) || n < 0 || n > 86400) throw new Error('ระยะกันแจ้งซ้ำต้องเป็น 0–86400 วินาที');
     updates.push([['alerts', 'cooldownSec'], n]);
   }
+  updates.push(...channelUpdates(body).map(([name, f, v]) => [['alerts', name, f], v]));
+  // ตรวจครบทุกค่าก่อน แล้วค่อยเขียน — ไม่ให้ไฟล์ตั้งค่าค้างครึ่ง ๆ เมื่อมีค่าผิด
+  for (const [keyPath, value] of updates) updateConfig(keyPath, value);
+  tokenCache.clear();
+  return alertSettings();
+}
+
+function saveCustomerAlerts(body) {
+  const customer = cleanCustomer(body.customer);
+  if (body.minSeverity !== undefined || body.cooldownSec !== undefined) throw new Error('ค่ารวมตั้งแยกต่อลูกค้าไม่ได้ — ตั้งระดับที่แต่ละช่องทางแทน');
+  if (body.only !== undefined && typeof body.only !== 'boolean') throw new Error('only ต้องเป็น true หรือ false');
+  const updates = channelUpdates(body);
+  const rest = customerList().filter((c) => c.name !== customer);
+  if (body.remove === true) updateConfig(['alerts', 'customers'], rest);
+  else {
+    const next = { only: false, ...structuredClone(customerCfg(customer) || {}), name: customer };
+    if (body.only !== undefined) next.only = body.only;
+    for (const [name, f, v] of updates) (next[name] ??= {})[f] = v;
+    updateConfig(['alerts', 'customers'], [...rest, next].sort((a, b) => a.name.localeCompare(b.name, 'th')));
+  }
+  tokenCache.clear();
+  return alertSettings();
+}
+
+/** ตรวจค่าช่องทางที่ส่งมา -> [[ช่องทาง, ค่า, ค่าใหม่]] (โยน error ถ้ามีค่าใดผิด) */
+function channelUpdates(body) {
+  const updates = [];
   if (body.channels != null && (typeof body.channels !== 'object' || Array.isArray(body.channels))) throw new Error('channels ต้องเป็น object');
   if (body.clear != null && !Array.isArray(body.clear)) throw new Error('clear ต้องเป็นรายการชื่อช่องทาง');
   for (const [name, values] of Object.entries(body.channels || {})) {
-    const ch = CHANNELS[name];
+    const ch = Object.hasOwn(CHANNELS, name) && CHANNELS[name];
     if (!ch) throw new Error(`ไม่รู้จักช่องทาง ${name}`);
     if (typeof values !== 'object' || !values || Array.isArray(values)) throw new Error(`${ch.label}: ข้อมูลที่ส่งมาไม่ถูกต้อง`);
     for (const [f, raw] of Object.entries(values)) {
@@ -358,24 +450,21 @@ export function saveAlertSettings(body = {}) {
       const v = typeof raw === 'string' ? raw.trim() : raw;
       if (f === 'minSeverity') {
         if (v !== '' && !SEVERITIES.includes(v)) throw new Error('ระดับการแจ้งเตือนไม่ถูกต้อง');
-        updates.push([['alerts', name, f], v]);
+        updates.push([name, f, v]);
         continue;
       }
       if (typeof v !== 'string' || v.length > 2000) throw new Error(`${ch.label}: ค่า ${f} ไม่ถูกต้อง`);
       if (v === '') {
-        if (!ch.secrets.includes(f)) updates.push([['alerts', name, f], f === 'to' && name === 'office365' ? [] : '']);
+        if (!ch.secrets.includes(f)) updates.push([name, f, f === 'to' && name === 'office365' ? [] : '']);
         continue; // ค่าลับว่าง = คงค่าเดิม
       }
-      updates.push([['alerts', name, f], VALIDATE[`${name}.${f}`] ? VALIDATE[`${name}.${f}`](v) : v]);
+      updates.push([name, f, VALIDATE[`${name}.${f}`] ? VALIDATE[`${name}.${f}`](v) : v]);
     }
   }
   for (const name of body.clear || []) {
-    const ch = CHANNELS[name];
+    const ch = Object.hasOwn(CHANNELS, name) && CHANNELS[name];
     if (!ch) throw new Error(`ไม่รู้จักช่องทาง ${name}`);
-    for (const f of ch.fields) if (f !== 'minSeverity') updates.push([['alerts', name, f], f === 'to' && name === 'office365' ? [] : '']);
+    for (const f of ch.fields) if (f !== 'minSeverity') updates.push([name, f, f === 'to' && name === 'office365' ? [] : '']);
   }
-  // ตรวจครบทุกค่าก่อน แล้วค่อยเขียน — ไม่ให้ไฟล์ตั้งค่าค้างครึ่ง ๆ เมื่อมีค่าผิด
-  for (const [keyPath, value] of updates) updateConfig(keyPath, value);
-  tokenCache.clear();
-  return alertSettings();
+  return updates;
 }

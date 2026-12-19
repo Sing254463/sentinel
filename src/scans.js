@@ -2,7 +2,7 @@
 // + นำเข้ารายงานจาก OWASP ZAP มาแสดงเป็นภาษาไทย และเก็บประวัติเทียบแต่ละรอบ
 import http from 'node:http';
 import https from 'node:https';
-import { db } from './db.js';
+import { addColumn, db } from './db.js';
 import { DEFENSE } from './defense.js';
 import { cveReport, findCves, kevLoaded } from './kev.js';
 
@@ -20,6 +20,7 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS scans_target ON scans(target, kind, ts);
 `);
+addColumn('scans', 'created_by', 'TEXT'); // ใครตรวจ (v0.6.0) — ผู้ใช้ที่จำกัดลูกค้าเห็นเฉพาะผลที่ตัวเองตรวจ
 
 /* ---------- ความรู้: คำอธิบายภาษาไทย + วิธีแก้ (Next.js / IIS) ---------- */
 const NEXT_HEADERS = (lines) => `// next.config.ts
@@ -562,8 +563,11 @@ function normTarget(t) {
 
 const keyOf = (f) => (f.severity === 'pass' ? null : `${f.id}|${f.zapName || f.title}|${f.evidence || ''}`);
 
-export function saveScan(r) {
-  const prev = db.prepare('SELECT findings FROM scans WHERE target = ? AND kind = ? ORDER BY ts DESC LIMIT 1').get(r.target, r.kind);
+/** @param {{by?: string, ownOnly?: boolean}} o ownOnly = เทียบกับผลก่อนหน้าเฉพาะของผู้ใช้คนนี้ */
+export function saveScan(r, { by = '', ownOnly = false } = {}) {
+  const prev = db
+    .prepare(`SELECT findings FROM scans WHERE target = ? AND kind = ? ${ownOnly ? 'AND created_by = ?' : ''} ORDER BY ts DESC LIMIT 1`)
+    .get(r.target, r.kind, ...(ownOnly ? [by] : []));
   let compare = null;
   if (prev) {
     const before = new Map(JSON.parse(prev.findings).map((f) => [keyOf(f), f]).filter(([k]) => k));
@@ -576,15 +580,16 @@ export function saveScan(r) {
   }
   r.meta = { ...r.meta, compare };
   const info = db
-    .prepare('INSERT INTO scans(ts, kind, target, score, grade, counts, findings, meta) VALUES(?,?,?,?,?,?,?,?)')
-    .run(r.ts, r.kind, r.target, r.score, r.grade, JSON.stringify(r.counts), JSON.stringify(r.findings), JSON.stringify(r.meta));
+    .prepare('INSERT INTO scans(ts, kind, target, score, grade, counts, findings, meta, created_by) VALUES(?,?,?,?,?,?,?,?,?)')
+    .run(r.ts, r.kind, r.target, r.score, r.grade, JSON.stringify(r.counts), JSON.stringify(r.findings), JSON.stringify(r.meta), by || null);
   return { id: Number(info.lastInsertRowid), ...r };
 }
 
-export function listScans(limit = 50) {
+/** by = เฉพาะผลที่ผู้ใช้คนนี้ตรวจ (ไม่ระบุ = ทั้งหมด) */
+export function listScans({ by = null, limit = 50 } = {}) {
   return db
-    .prepare('SELECT id, ts, kind, target, score, grade, counts FROM scans ORDER BY ts DESC LIMIT ?')
-    .all(limit)
+    .prepare(`SELECT id, ts, kind, target, score, grade, counts, created_by FROM scans ${by === null ? '' : 'WHERE created_by = ?'} ORDER BY ts DESC LIMIT ?`)
+    .all(...(by === null ? [] : [by]), limit)
     .map((r) => ({ ...r, counts: JSON.parse(r.counts) }));
 }
 

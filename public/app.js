@@ -6,7 +6,7 @@ const $ = (s, r = document) => r.querySelector(s);
 const SEV = ['critical', 'high', 'medium', 'low'];
 const SEV_TH = { critical: 'วิกฤต', high: 'สูง', medium: 'กลาง', low: 'ต่ำ' };
 const ACT_TH = { blocked: 'บล็อก', logged: 'บันทึก', honeypot: 'กับดัก', allowed: 'ผ่าน' };
-const RANGE_TH = { '1h': '1 ชั่วโมง', '24h': '24 ชั่วโมง', '7d': '7 วัน', '30d': '30 วัน' };
+const RANGE_TH = { '1h': '1 ชั่วโมง', '24h': '24 ชั่วโมง', '7d': '7 วัน', '30d': '30 วัน', '90d': '90 วัน' };
 
 // เปิดอยู่ในแอป desktop (Electron) หรือไม่ — ถ้าใช่ ตัวแอปจะส่งแจ้งเตือน Windows เอง
 const IS_APP = new URLSearchParams(location.search).has('app') || navigator.userAgent.includes('Electron');
@@ -27,8 +27,15 @@ const state = {
   me: null,
   perms: new Set(),
   roles: {},
+  customers: [], // ลูกค้าที่ผู้ใช้คนนี้เห็นได้ [{ name, agents, online }]
+  customer: '', // ที่เลือกดูอยู่ · '' = ทั้งหมด · '/' = ไม่ได้มาจาก key ของลูกค้า
 };
 const can = (perm) => state.perms.has(perm);
+const scoped = () => Array.isArray(state.me?.customers); // ผู้ใช้ที่จำกัดลูกค้า (server กรองให้อยู่แล้ว)
+const NO_CUSTOMER = '/';
+const inView = (customer) => !state.customer || (customer || '') === (state.customer === NO_CUSTOMER ? '' : state.customer);
+const viewName = () => (state.customer === NO_CUSTOMER ? 'ไม่ระบุลูกค้า' : state.customer);
+const custParam = () => (state.customer ? `&customer=${encodeURIComponent(state.customer)}` : '');
 
 /* ---------- utils ---------- */
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -119,11 +126,13 @@ function applyAuth(a) {
   state.perms = new Set(a.perms || []);
   if (a.roles) state.roles = a.roles;
   for (const p of ['view', 'defend', 'agents', 'scan', 'exploit', 'settings', 'users']) document.body.classList.toggle(`can-${p}`, can(p));
+  document.body.classList.toggle('scoped', scoped());
   const menu = $('#user-menu');
   menu.hidden = !(state.serverMode && a.user);
   if (a.user) {
     $('#me-name').textContent = a.user.username;
     $('#me-role').textContent = a.user.roleLabel;
+    $('#me-role').title = scoped() ? `ดูแลลูกค้า: ${a.user.customers.join(', ') || '(ยังไม่ได้กำหนด)'}` : '';
   }
   $('#users-card').hidden = !(state.serverMode && can('users'));
   $('#audit-card').hidden = !(state.serverMode && can('users'));
@@ -210,13 +219,16 @@ const hideTip = () => (tip.hidden = true);
 function renderKpis(o) {
   const k = o.kpi;
   const pct = o.traffic ? ((k.events / o.traffic) * 100).toFixed(1) : '0';
+  const whole = o.activeBlocks !== undefined; // ดูทุกลูกค้าอยู่ — รายการบล็อกเป็นของทั้งระบบ ไม่แยกตามลูกค้า
+  // ยอดคำขอแยกตามลูกค้าเริ่มเก็บตั้งแต่ v0.6.0 ประวัติก่อนหน้านั้นไม่มี -> ไม่แสดง % ที่เกินจริง
+  const trafficNote = whole ? `น่าสงสัย ${pct}%` : o.traffic === null ? 'ไม่ได้เก็บแยก' : o.traffic >= k.events ? `น่าสงสัย ${pct}%` : 'นับตั้งแต่อัปเดตเป็น v0.6.0';
   const tiles = [
     ['เหตุการณ์ทั้งหมด', fmtN(k.events), `ใน ${RANGE_TH[state.range]}`],
     ['ระดับสูง / วิกฤต', fmtN(k.severe), `วิกฤต ${fmtN(k.critical)}`, 'var(--sev-critical)'],
     ['IP ที่โจมตี', fmtN(k.ips), 'ไม่ซ้ำกัน'],
     ['ติดกับดัก', fmtN(k.honeypot), 'honeypot + คีย์ล่อ', 'var(--sev-medium)'],
-    ['ถูกบล็อก', fmtN(o.activeBlocks), `IP ที่บล็อกอยู่ · ปฏิเสธไป ${fmtN(o.blockedRequests)} คำขอ`],
-    ['คำขอทั้งหมด', fmtN(o.traffic), `น่าสงสัย ${pct}%`],
+    whole ? ['ถูกบล็อก', fmtN(o.activeBlocks), `IP ที่บล็อกอยู่ · ปฏิเสธไป ${fmtN(o.blockedRequests)} คำขอ`] : ['ถูกบล็อก', fmtN(k.blockedEvents), 'เหตุการณ์ที่ตัดทิ้งก่อนถึงเว็บ'],
+    ['คำขอทั้งหมด', o.traffic === null ? '–' : fmtN(o.traffic), trafficNote],
   ];
   $('#kpis').innerHTML = tiles
     .map(
@@ -263,7 +275,7 @@ function renderTimeline(o) {
   }
   const maxV = Math.max(0, ...buckets.map((b) => b.total));
   if (!maxV) {
-    el.innerHTML = `<div class="empty">ยังไม่พบการโจมตีในช่วง ${RANGE_TH[state.range]} 🎉<br>ลองรัน <code>npm run simulate</code> เพื่อทดสอบระบบ</div>`;
+    el.innerHTML = `<div class="empty">ยังไม่พบการโจมตีในช่วง ${RANGE_TH[state.range]} 🎉${state.customer || scoped() ? '' : '<br>ลองรัน <code>npm run simulate</code> เพื่อทดสอบระบบ'}</div>`;
     return;
   }
 
@@ -411,7 +423,14 @@ function feedRow(e, isNew = false) {
     <td class="mono">${esc(e.ip)}</td>
     <td class="path mono hide-sm" title="${esc(req)}"><span class="muted">${esc(e.method || '')}</span> ${esc(req) || '<span class="muted">-</span>'}</td>
     <td>${actBadge(e.action)}</td>
-    <td class="hide-sm muted">${esc(e.source || '')}</td></tr>`;
+    <td class="hide-sm muted">${sourceCell(e)}</td></tr>`;
+}
+
+// "agent:ลูกค้า/เครื่อง" -> แสดงชื่อลูกค้าเด่น แล้วตามด้วยแหล่งข้อมูล
+function sourceCell(e) {
+  const src = String(e.source || '');
+  if (!e.customer) return esc(src);
+  return `<b>${esc(e.customer)}</b><div class="hint">${esc(src.replace(`:${e.customer}/`, ':'))}</div>`;
 }
 
 function renderFeed() {
@@ -434,6 +453,7 @@ function filters() {
 }
 
 function matchesFilters(e) {
+  if (!inView(e.customer)) return false;
   const f = filters();
   if (f.severity && !f.severity.split(',').includes(e.severity)) return false;
   if (f.type && e.type !== f.type) return false;
@@ -448,6 +468,7 @@ async function loadFeed(append = false) {
   const f = filters();
   const qs = new URLSearchParams({ range: state.range, limit: 50, offset: append ? state.feed.length : 0 });
   for (const [k, v] of Object.entries(f)) if (v) qs.set(k, v);
+  if (state.customer) qs.set('customer', state.customer);
   const r = await api(`/api/events?${qs}`);
   state.feed = append ? state.feed.concat(r.rows) : r.rows;
   state.feedTotal = r.total;
@@ -462,8 +483,40 @@ function renderTypeOptions() {
   sel.value = cur;
 }
 
+/* ---------- เลือกดูทีละลูกค้า ---------- */
+async function loadCustomers() {
+  state.customers = (await api('/api/customers')).customers;
+  const known = state.customer === '' || (state.customer === NO_CUSTOMER && !scoped()) || state.customers.some((c) => c.name === state.customer);
+  if (!known) state.customer = ''; // ที่จำไว้จากครั้งก่อนไม่มีแล้ว / ไม่ได้ดูแลแล้ว
+  renderCustomers();
+  return known;
+}
+
+function renderCustomers() {
+  const sel = $('#customer');
+  const list = state.customers;
+  sel.hidden = !list.length && !scoped();
+  const opt = (value, text) => `<option value="${esc(value)}" ${value === state.customer ? 'selected' : ''}>${esc(text)}</option>`;
+  const status = (c) => (c.agents ? (c.online === c.agents ? '' : ` — ออฟไลน์ ${c.agents - c.online}/${c.agents}`) : '');
+  sel.innerHTML = [
+    scoped() ? (list.length === 1 ? '' : opt('', list.length ? `ลูกค้าที่ดูแลทั้งหมด (${list.length})` : 'ยังไม่ได้กำหนดลูกค้า')) : opt('', 'ทุกลูกค้า'),
+    ...list.map((c) => opt(c.name, c.name + status(c))),
+    scoped() ? '' : opt(NO_CUSTOMER, 'ไม่ระบุลูกค้า (key กลาง / เครื่องนี้)'),
+  ].join('');
+  sel.classList.toggle('on', Boolean(state.customer));
+}
+
+$('#customer').addEventListener('change', (e) => {
+  state.customer = e.target.value;
+  storage(() => localStorage.setItem('sentinel-customer', state.customer));
+  renderCustomers();
+  renderCollector();
+  refreshAll().catch((err) => toast({ title: 'โหลดข้อมูลไม่สำเร็จ', body: err.message, color: 'var(--sev-critical)' }));
+});
+
 /* ---------- blocks ---------- */
 async function loadBlocks() {
+  if (scoped()) return (state.blocks = []); // รายการบล็อกเป็นของทั้งระบบ
   state.blocks = await api('/api/blocks');
   const el = $('#blocks');
   if (!state.blocks.length) {
@@ -495,6 +548,15 @@ function renderInfo() {
       : `<span class="dot" style="background:var(--sev-medium)"></span>โหมด: <b>เฝ้าดูอย่างเดียว</b>`;
   $('#mode').disabled = !can('defend');
   $('#mode').title = can('defend') ? 'คลิกเพื่อสลับโหมด' : 'บทบาทของคุณสลับโหมดไม่ได้';
+  const keep = ['เก็บประวัติ', i.retentionDays > 0 ? `${fmtN(i.retentionDays)} วัน` : 'ตลอดไป (ไม่ลบ)'];
+  const webInfo = `${i.serverMode ? `Web (โหมด server) · ${i.https ? '🔒 HTTPS' : '<span class="status-off">HTTP — ใช้ได้เฉพาะเครื่องนี้</span>'}` : 'ผู้ใช้คนเดียว (แอป desktop)'}${i.version ? ` · v${esc(i.version)} · <button type="button" class="link-btn" data-whatsnew>มีอะไรใหม่</button>` : ''}`;
+  if (scoped()) {
+    const own = state.me.customers;
+    $('#info').innerHTML = [['ลูกค้าที่ดูแล', own.length ? `<div class="chips">${own.map((c) => `<span class="chip">${esc(c)}</span>`).join('')}</div>` : '<span class="muted">ยังไม่ได้กำหนด — ติดต่อ admin</span>'], keep, ['ทำงานมาแล้ว', ago(i.startedAt).replace('ที่แล้ว', '')], ['รูปแบบ', webInfo]]
+      .map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`)
+      .join('');
+    return;
+  }
   const traps = i.honeypot.flatMap((t) => t.paths).slice(0, 12);
   const rows = [
     ['ตัวดักจับ', `<span class="mono">${esc(i.sensor)}</span> → <span class="mono">${esc(i.upstream || '-')}</span>`],
@@ -503,7 +565,8 @@ function renderInfo() {
     ['กับดัก', traps.length ? `<div class="chips">${traps.map((p) => `<span class="chip mono">${esc(p)}</span>`).join('')}</div>` : '<span class="muted">ปิดอยู่</span>'],
     ['ไฟล์ log ที่เฝ้าดู', i.logFiles.length ? i.logFiles.map((f) => `<span class="mono">${esc(f)}</span>`).join('<br>') : '<span class="muted">ไม่มี</span>'],
     ['ทำงานมาแล้ว', ago(i.startedAt).replace('ที่แล้ว', '')],
-    ['รูปแบบ', `${i.serverMode ? `Web (โหมด server) · ${i.https ? '🔒 HTTPS' : '<span class="status-off">HTTP — ใช้ได้เฉพาะเครื่องนี้</span>'}` : 'ผู้ใช้คนเดียว (แอป desktop)'}${i.version ? ` · v${esc(i.version)}` : ''}`],
+    keep,
+    ['รูปแบบ', webInfo],
   ];
   $('#info').innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
 }
@@ -1131,6 +1194,7 @@ $('#scan-live').addEventListener('click', async (e) => {
 });
 
 async function loadSession() {
+  if (scoped()) return; // เซสชันเฝ้าเว็บใช้ร่วมกันทั้งระบบ
   session = await api('/api/session');
   renderSession();
 }
@@ -1213,10 +1277,11 @@ function renderCollector() {
   btn.className = c.enabled ? 'btn' : 'btn danger';
   const body = $('#agents-body');
 
-  const agentsTable = c.agents.length
+  const shown = c.agents.filter((a) => inView(a.customer));
+  const agentsTable = shown.length
     ? `<div class="table-wrap"><table class="tbl" style="margin-top:6px">
         <thead><tr><th>ชื่อ</th><th>สถานะ</th><th class="hide-sm">เครื่อง</th><th class="hide-sm">IP</th><th>ติดต่อล่าสุด</th><th class="num">log ที่ได้รับ</th><th></th></tr></thead><tbody>
-        ${c.agents
+        ${shown
           .map(
             (a) => `<tr style="cursor:default"><td>${a.customer ? `<span class="chip" title="ลูกค้า (ตาม API key)">${esc(a.customer)}</span> <b>${esc(a.name.slice(a.customer.length + 1))}</b>` : `<b>${esc(a.name)}</b>`} <span class="hint">v${esc(a.version)}</span><div class="hint hide-sm mono">${esc(a.status?.file || a.status?.logDir || '')}</div>${agentFeatures(a)}</td>
             <td>${a.online ? '<span class="status-on">● ออนไลน์</span>' : '<span class="status-off">● ขาดการติดต่อ</span>'}</td>
@@ -1228,6 +1293,7 @@ function renderCollector() {
     : '';
 
   if (!c.enabled) {
+    if (scoped()) return void (body.innerHTML = `<p style="margin:0 0 10px">ตอนนี้ปิดรับข้อมูลจาก server อยู่ — ให้ admin เปิดก่อน</p>${agentsTable}`);
     body.innerHTML = `<p style="margin:0 0 10px">เมื่อเปิด เครื่องนี้จะรอรับ log จาก server ที่พอร์ต <b>${c.port}</b> (ต้องมี API key ถึงจะส่งได้) — แดชบอร์ดยังเปิดดูได้เฉพาะเครื่องนี้เหมือนเดิม</p>${agentsTable}`;
     return;
   }
@@ -1236,7 +1302,8 @@ function renderCollector() {
   if (!addrs.some((a) => a.address === chosenIp)) chosenIp = (addrs.find((a) => /^(192\.168|10\.|172\.(1[6-9]|2\d|3[01]))\./.test(a.address) && !/vEthernet|WSL|VirtualBox|VMware/i.test(a.iface)) || addrs[0] || {}).address || '';
   const url = collectorUrl();
   // key กลางส่งมาเฉพาะคนที่มีสิทธิ์ และเมื่อยังเปิดใช้ key กลางอยู่ — ไม่งั้นใช้คำสั่งที่ได้ตอนสร้าง key ของลูกค้า
-  const noKeyCmd = (what) => `<div class="hint">${c.sharedKey ? 'เฉพาะผู้ที่มีสิทธิ์จัดการ agent' : 'ปิด key กลางอยู่ —'} ใช้คำสั่ง${what}ที่ได้ตอน <b>สร้าง API key ของลูกค้า</b> ด้านล่าง</div>`;
+  const whyNoKey = scoped() && can('agents') ? '' : c.sharedKey ? 'เฉพาะผู้ที่มีสิทธิ์จัดการ agent' : 'ปิด key กลางอยู่ —';
+  const noKeyCmd = (what) => `<div class="hint">${whyNoKey} ใช้คำสั่ง${what}ที่ได้ตอน <b>สร้าง API key ของลูกค้า</b> ด้านล่าง</div>`;
   const base = agentCmd(url, c.apiKey);
   const cmdTest = `${base} -Test`;
   const cmdInstall = `${base} -Install`;
@@ -1259,7 +1326,7 @@ function renderCollector() {
         <div>${
           c.apiKey
             ? `<button type="button" class="btn primary" data-agent-dl="shared">⬇ ดาวน์โหลด agent ที่ตั้งค่าแล้ว</button>`
-            : `<span class="hint">${c.sharedKey ? 'เฉพาะผู้ที่มีสิทธิ์จัดการ agent' : 'ปิด key กลางอยู่ —'} สร้าง <b>API key ของลูกค้า</b> ด้านล่าง แล้วกดดาวน์โหลด agent ที่ตั้งค่าแล้วของลูกค้ารายนั้น</span>`
+            : `<span class="hint">${whyNoKey} สร้าง <b>API key ของลูกค้า</b> ด้านล่าง แล้วกดดาวน์โหลด agent ที่ตั้งค่าแล้วของลูกค้ารายนั้น</span>`
         }</div></li>
       <li><span class="s-title">บน server: <b>ดับเบิลคลิกไฟล์</b> → กด Yes ที่ Windows ถามสิทธิ์ Administrator</span>
         <span class="s-note">agent จะทดสอบการเชื่อมต่อ (ควรขึ้น <b>OK - Sentinel answered</b>) แล้วติดตั้งให้ทำงานเบื้องหลัง <b>เริ่มเองทุกครั้งที่ server เปิดเครื่อง</b> · ถ้า server มีหลายเว็บ agent จะถามชื่อเว็บให้พิมพ์<br>
@@ -1268,7 +1335,7 @@ function renderCollector() {
         <span class="s-note">ทดสอบอย่างเดียว / ติดตั้ง / ถอนการติดตั้ง (<span class="mono">-Uninstall</span>)<br>
           นอกจาก log แล้ว agent จะ<b>เฝ้าไฟล์ในโฟลเดอร์เว็บ</b> (จับ web shell / web.config ถูกแก้) และ<b>อ่าน Windows Event Log ที่สำคัญ</b> ให้ด้วย —
           ถ้าหาโฟลเดอร์เว็บเองไม่เจอ ให้เพิ่ม <span class="mono">-WebRoot "D:\\sites\\myweb"</span> · ปิดได้ด้วย <span class="mono">-NoFim</span> / <span class="mono">-NoEventLog</span></span>
-        ${copyCmd(shortCmd('sentinel-agent.exe', '-Test'))}${copyCmd(shortCmd('sentinel-agent.exe', '-Install'))}</li>
+        <div>${copyCmd(shortCmd('sentinel-agent.exe', '-Test'))}${copyCmd(shortCmd('sentinel-agent.exe', '-Install'))}</div></li>
     </ol>
     <details class="plain-agent"><summary class="hint">ใช้ไฟล์เปล่า (ไม่มี key) — เช่น เก็บไว้ใน repo ของเว็บให้ deploy ไปพร้อมกัน</summary>
       <div class="s-note" style="margin:8px 0">ไฟล์เปล่าใส่ใน repo ได้ (เช่น <span class="mono">tools\\sentinel-agent\\</span>) <b>แต่ห้ามใส่ใน public\\</b> · แล้วระบุที่อยู่และ key ตอนติดตั้งด้วยคำสั่งเต็มด้านล่าง</div>
@@ -1280,8 +1347,8 @@ function renderCollector() {
       หรือเพิ่มกฎเอง (PowerShell แบบ Administrator บนเครื่องนี้):
       <div class="cmd" style="margin-top:6px"><pre class="code mono">${esc(fw)}</pre><button class="btn small" data-copy="${esc(fw)}">คัดลอก</button></div>
       และเครือข่ายของบริษัทต้องยอมให้ server ติดต่อกลับมาที่เครื่องนี้ได้ · IP ของเครื่องนี้อาจเปลี่ยนเมื่อต่อ Wi-Fi ใหม่ ถ้าเปลี่ยน ให้ดาวน์โหลด agent ใหม่แล้วรัน -Install ซ้ำ</div>
-    <h3 style="margin:16px 0 4px;font-size:13px">Server ที่เชื่อมต่อแล้ว</h3>
-    ${agentsTable || '<div class="hint">ยังไม่มี — ทำตามขั้นตอนด้านบน แล้ว server จะขึ้นที่นี่</div>'}`;
+    <h3 style="margin:16px 0 4px;font-size:13px">Server ที่เชื่อมต่อแล้ว${state.customer ? ` <span class="hint">เฉพาะ ${esc(viewName())}</span>` : ''}</h3>
+    ${agentsTable || `<div class="hint">${c.agents.length ? 'ไม่มี server ของลูกค้าที่เลือกดูอยู่' : 'ยังไม่มี — ทำตามขั้นตอนด้านบน แล้ว server จะขึ้นที่นี่'}</div>`}`;
 
   $('#collector-ip')?.addEventListener('change', (e) => {
     chosenIp = e.target.value;
@@ -1337,7 +1404,7 @@ $('#agents-body').addEventListener('click', async (e) => {
 
 /* ---------- overview ---------- */
 async function loadOverview() {
-  const o = await api(`/api/overview?range=${state.range}`);
+  const o = await api(`/api/overview?range=${state.range}${custParam()}`);
   state.overview = o;
   renderKpis(o);
   renderTypes(o);
@@ -1378,8 +1445,9 @@ async function openEvent(id) {
   $('#d-body').innerHTML = `
     <dl class="kv">
       <dt>เวลา</dt><dd>${esc(fullTime(e.ts))} <span class="hint">(${ago(e.ts)})</span></dd>
-      ${e.ip === '-' ? '' : `<dt>IP</dt><dd class="mono">${esc(e.ip)} <span class="hint">คะแนนความเสี่ยงตอนนี้ ${fmtN(ipScore)}</span></dd>`}
+      ${e.ip === '-' ? '' : `<dt>IP</dt><dd class="mono">${esc(e.ip)} <span class="hint">${ipScore === undefined ? '' : `คะแนนความเสี่ยงตอนนี้ ${fmtN(ipScore)}`}</span></dd>`}
       <dt>ผลลัพธ์</dt><dd>${actBadge(e.action)} ${e.status ? `<span class="hint">HTTP ${e.status}</span>` : ''}</dd>
+      ${e.customer ? `<dt>ลูกค้า</dt><dd><b>${esc(e.customer)}</b></dd>` : ''}
       <dt>แหล่งข้อมูล</dt><dd>${esc(e.source || '-')}</dd>
       <dt>กฎที่ตรง</dt><dd><div class="chips">${(e.rules || []).map((r) => `<span class="chip mono">${esc(r.rule)}</span>`).join('') || '-'}</div></dd>
       ${mitre?.length ? `<dt>MITRE ATT&amp;CK</dt><dd><div class="mitre">${mitre.map((t) => `<a href="${esc(t.url)}" target="_blank" rel="noopener noreferrer" title="${esc(t.name)}"><b class="mono">${esc(t.id)}</b> ${esc(t.name)} <span class="hint">· ${esc(t.tacticTh)}</span></a>`).join('')}</div></dd>` : ''}
@@ -1474,7 +1542,7 @@ function renderNotifList() {
     .map(
       (e) => `<li data-nid="${e.id}" class="${e.ts > state.lastSeen ? 'unread' : ''}" style="--c:var(--sev-${esc(e.severity)})">
         <span class="n-dot"></span><span class="n-title">${esc(SEV_TH[e.severity])}: ${esc(label(e.type))}</span><span class="n-time">${ago(e.ts)}</span>
-        <span class="n-sub">${esc(e.ip)} · ${esc(ACT_TH[e.action] || e.action || '')} · ${esc(e.method || '')} ${esc(readable(e.path || ''))}</span></li>`,
+        <span class="n-sub">${e.customer ? `<b>${esc(e.customer)}</b> · ` : ''}${esc(e.ip)} · ${esc(ACT_TH[e.action] || e.action || '')} · ${esc(e.method || '')} ${esc(readable(e.path || ''))}</span></li>`,
     )
     .join('');
 }
@@ -1508,8 +1576,8 @@ function pushNotif(e) {
   if (!IS_APP && state.osNotify && 'Notification' in window && Notification.permission === 'granted' && (document.hidden || !document.hasFocus())) {
     try {
       const n = new Notification(`Sentinel — ${SEV_TH[e.severity]}: ${label(e.type)}`, {
-        body: `${e.ip} → ${e.method || ''} ${readable(e.path || '')}\n${ACT_TH[e.action] || ''}`,
-        tag: `sentinel-${e.ip}-${e.type}`,
+        body: `${e.customer ? `${e.customer} · ` : ''}${e.ip} → ${e.method || ''} ${readable(e.path || '')}\n${ACT_TH[e.action] || ''}`,
+        tag: `sentinel-${e.customer || ''}-${e.ip}-${e.type}`,
       });
       n.onclick = () => {
         window.focus();
@@ -1558,6 +1626,17 @@ document.addEventListener('visibilitychange', () => {
 });
 
 /* ---------- live stream ---------- */
+// รายชื่อลูกค้าเปลี่ยน (สร้าง key / agent ใหม่) -> อัปเดตทุกที่ที่ใช้รายชื่อ
+function syncCustomers() {
+  return loadCustomers()
+    .then((known) => {
+      if (!known) refreshAll();
+      if (alertsState.data) renderAlertsIdle();
+      if (usersState.list.length && !$('#users-card').contains(document.activeElement) && !usersState.editing) renderUsers();
+    })
+    .catch(() => {});
+}
+
 function connect() {
   const live = $('#live');
   const es = new EventSource(`/api/stream${state.token ? `?token=${encodeURIComponent(state.token)}` : ''}`);
@@ -1583,7 +1662,7 @@ function connect() {
       pushNotif(e);
       toast({
         title: `${SEV_TH[e.severity]}: ${label(e.type)}`,
-        body: `${e.ip} → ${e.method || ''} ${e.path || ''}`,
+        body: `${e.customer ? `${e.customer} · ` : ''}${e.ip} → ${e.method || ''} ${e.path || ''}`,
         color: `var(--sev-${e.severity})`,
         onClick: () => openEvent(e.id),
       });
@@ -1602,6 +1681,7 @@ function connect() {
     api('/api/info').then((i) => ((state.info = i), renderInfo()));
     if (JSON.parse(m.data || '{}').alerts && can('settings')) loadAlerts().catch(() => {});
     loadCollector().catch(() => {});
+    syncCustomers();
   });
   es.addEventListener('session', (m) => {
     const st = JSON.parse(m.data);
@@ -1642,6 +1722,7 @@ function connect() {
   es.addEventListener('agent', (m) => {
     const { kind, agent } = JSON.parse(m.data);
     loadCollector().catch(() => {});
+    syncCustomers();
     if (kind === 'offline') toast({ title: `ขาดการติดต่อกับ ${agent.name}`, body: 'ไม่ได้รับข้อมูลจาก server นี้เกิน 3 นาที', color: 'var(--sev-critical)' });
     else toast({ title: `${agent.name} เชื่อมต่อแล้ว`, body: `${agent.host} (${agent.ip})`, color: 'var(--good)' });
   });
@@ -1693,7 +1774,7 @@ $('#f-clear').addEventListener('click', () => {
 $('#more').addEventListener('click', () => loadFeed(true));
 $('#export').addEventListener('click', (e) => {
   e.preventDefault();
-  location.href = `/api/export.csv?range=${state.range}${state.token ? `&token=${encodeURIComponent(state.token)}` : ''}`;
+  location.href = `/api/export.csv?range=${state.range}${custParam()}${state.token ? `&token=${encodeURIComponent(state.token)}` : ''}`;
 });
 
 $('#block-form').addEventListener('submit', async (e) => {
@@ -1720,7 +1801,7 @@ function toastTestResult(r) {
 $('#test-alert').addEventListener('click', async () => toastTestResult(await api('/api/test-alert', { method: 'POST' })));
 
 /* ---------- ตั้งค่าการแจ้งเตือน ---------- */
-const alertsState = { data: null };
+const alertsState = { data: null, customer: '' }; // customer '' = ช่องทางกลาง
 // [field, ป้าย, คำอธิบาย, เป็นค่าลับ]
 const ALERT_FIELDS = {
   office365: [
@@ -1756,46 +1837,83 @@ const sevOptions = (cur, inherit) =>
 
 async function loadAlerts() {
   alertsState.data = await api('/api/alerts');
+  renderAlertsIdle();
+}
+
+// มีคนกำลังกรอกฟอร์มอยู่ -> ไม่วาดใหม่ทับสิ่งที่พิมพ์ไว้
+function renderAlertsIdle() {
+  const el = $('#alerts-body');
+  if (el.contains(document.activeElement) && document.activeElement !== document.body) return;
   renderAlerts();
 }
+
+const alertNames = () => [...new Set([...state.customers.map((c) => c.name), ...(alertsState.data?.customers || []).map((c) => c.name)])].sort((a, b) => a.localeCompare(b, 'th'));
+const alertView = () => {
+  const d = alertsState.data;
+  return alertsState.customer ? d.customers.find((c) => c.name === alertsState.customer) || d.newCustomer : d;
+};
 
 function renderAlerts() {
   const d = alertsState.data;
   if (!d) return;
+  const names = alertNames();
+  if (!names.includes(alertsState.customer)) alertsState.customer = '';
+  const who = alertsState.customer;
+  const view = alertView();
+  const anyReady = Object.values(view.channels).some((c) => c.ready);
   const open = new Set([...document.querySelectorAll('#alerts-body details[open]')].map((x) => x.dataset.ch));
   const chBlock = (name) => {
-    const ch = d.channels[name];
-    const inputs = ALERT_FIELDS[name]
+    const ch = view.channels[name];
+    const same = (f) => Boolean(ch.inherits?.includes(f)); // เว้นว่าง = ใช้ค่าของช่องทางกลาง
+    const inputs = [...ALERT_FIELDS[name]]
+      .sort((a, b) => (who ? (b[0] === ch.dest) - (a[0] === ch.dest) : 0)) // ของลูกค้า: ปลายทางขึ้นก่อน เพราะเป็นช่องเดียวที่ต้องกรอก
       .map(([f, lbl, hint, secret]) => {
         const v = ch.fields[f];
+        const empty = same(f) ? 'เว้นว่าง = ใช้ค่าเดียวกับช่องทางกลาง' : 'ยังไม่ได้ตั้ง';
         const input = secret
-          ? `<input type="password" name="${f}" autocomplete="new-password" placeholder="${v.set ? esc(v.masked) + ' (ตั้งไว้แล้ว — เว้นว่างเพื่อใช้ค่าเดิม)' : 'ยังไม่ได้ตั้ง'}">`
-          : `<input name="${f}" value="${esc(v)}" autocomplete="off">`;
+          ? `<input type="password" name="${f}" autocomplete="new-password" placeholder="${v.set ? esc(v.masked) + ' (ตั้งไว้แล้ว — เว้นว่างเพื่อใช้ค่าเดิม)' : empty}">`
+          : `<input name="${f}" value="${esc(v)}" autocomplete="off" ${same(f) ? `placeholder="${empty}"` : ''}>`;
         return `<label class="af"><span>${esc(lbl)}</span>${input}<small class="hint">${esc(hint)}</small></label>`;
       })
       .join('');
-    return `<details class="alert-ch" data-ch="${name}" ${open.has(name) || (!open.size && name === 'office365' && !ch.ready) ? 'open' : ''}>
+    return `<details class="alert-ch" data-ch="${name}" ${open.has(name) || (!who && !open.size && name === 'office365' && !ch.ready) ? 'open' : ''}>
       <summary><b>${esc(ch.label)}</b> ${ch.ready ? '<span class="status-on">● ใช้งานอยู่</span>' : '<span class="muted">ยังไม่ได้ตั้งค่า</span>'}
         ${ch.ready && ch.fields.minSeverity ? `<span class="chip">${esc(SEV_TH[ch.fields.minSeverity])}ขึ้นไป</span>` : ''}</summary>
       <form class="alert-form" data-ch="${name}">
-        ${name === 'office365' ? O365_GUIDE : ''}
+        ${name === 'office365' && !who ? O365_GUIDE : ''}
         <div class="af-grid">${inputs}
           <label class="af"><span>ส่งเมื่อระดับ</span><select name="minSeverity">${sevOptions(ch.fields.minSeverity, true)}</select><small class="hint">ระดับต่ำสุดที่ช่องทางนี้จะได้รับ</small></label>
         </div>
         <div class="af-actions">
           <button class="btn primary">บันทึก</button>
           <button type="button" class="btn" data-alert-test>บันทึกและทดสอบ</button>
-          ${ch.ready ? '<button type="button" class="btn ghost" data-alert-clear>ลบการตั้งค่า</button>' : ''}
+          ${ch.ready || (who && Object.entries(ch.fields).some(([f, v]) => f !== 'minSeverity' && (v.set ?? v))) ? '<button type="button" class="btn ghost" data-alert-clear>ลบการตั้งค่า</button>' : ''}
         </div>
       </form>
     </details>`;
   };
-  $('#alerts-body').innerHTML = `
-    <form class="inline-form alert-global" id="alert-global">
+  const whoBar = names.length
+    ? `<div class="alert-who"><label>ช่องทางของ <select id="alert-who"><option value="">ช่องทางกลาง (ทุกลูกค้า)</option>${names
+        .map((n) => `<option value="${esc(n)}" ${n === who ? 'selected' : ''}>${esc(n)}${d.customers.find((c) => c.name === n && Object.values(c.channels).some((x) => x.ready)) ? ' ●' : ''}</option>`)
+        .join('')}</select></label>
+        ${who ? `<label><input type="checkbox" id="alert-only" ${view.only ? 'checked' : ''}> ส่งเฉพาะช่องทางของลูกค้ารายนี้ (ไม่ส่งเข้าช่องทางกลาง)</label>` : ''}
+        ${who && d.customers.some((c) => c.name === who) ? '<button type="button" class="btn small" id="alert-remove">ลบช่องทางของลูกค้ารายนี้ทั้งหมด</button>' : ''}</div>`
+    : '';
+  const whoNote = who
+    ? `<div class="callout" style="margin:0 0 10px">${
+        anyReady
+          ? view.only
+            ? `เหตุการณ์ของ <b>${esc(who)}</b> ส่งเฉพาะช่องทางด้านล่าง`
+            : `เหตุการณ์ของ <b>${esc(who)}</b> ส่งทั้งช่องทางด้านล่างและช่องทางกลาง`
+          : `<b>${esc(who)}</b> ยังไม่มีช่องทางของตัวเอง — เหตุการณ์ส่งเข้าช่องทางกลางตามปกติ`
+      } · กรอกแค่ปลายทาง (เช่น กลุ่ม LINE ของทีมที่ดูแล) ช่องอื่นเว้นว่างไว้จะใช้ค่าเดียวกับช่องทางกลาง</div>`
+    : '';
+  $('#alerts-body').innerHTML = `${whoBar}${whoNote}
+    ${who ? '' : `<form class="inline-form alert-global" id="alert-global">
       <label>ค่ารวม: ส่งเมื่อระดับ <select name="minSeverity">${sevOptions(d.minSeverity, false)}</select></label>
       <label>ไม่ส่งซ้ำ (IP + ประเภทเดิม) ภายใน <input name="cooldownSec" type="number" min="0" max="86400" value="${d.cooldownSec}" style="width:90px;min-width:0;flex:none"> วินาที</label>
       <button class="btn">บันทึก</button>
-    </form>
+    </form>`}
     ${Object.keys(ALERT_FIELDS).map(chBlock).join('')}`;
 }
 
@@ -1813,6 +1931,7 @@ function alertFormValues(form) {
 
 async function saveAlerts(body, okTitle) {
   try {
+    if (alertsState.customer) body = { ...body, customer: alertsState.customer };
     alertsState.data = await api('/api/alerts', { method: 'POST', body });
     renderAlerts();
     if (okTitle) toast({ title: okTitle, color: 'var(--accent)' });
@@ -1833,7 +1952,21 @@ $('#alerts-body').addEventListener('submit', async (e) => {
   saveAlerts({ channels: { [name]: values } }, `บันทึก ${alertsState.data.channels[name].label} แล้ว`);
 });
 
+$('#alerts-body').addEventListener('change', (e) => {
+  if (e.target.id === 'alert-who') {
+    alertsState.customer = e.target.value;
+    document.querySelectorAll('#alerts-body details[open]').forEach((x) => (x.open = false));
+    renderAlerts();
+  } else if (e.target.id === 'alert-only') {
+    saveAlerts({ only: e.target.checked }, e.target.checked ? 'ส่งเฉพาะช่องทางของลูกค้ารายนี้' : 'ส่งเข้าช่องทางกลางด้วย');
+  }
+});
+
 $('#alerts-body').addEventListener('click', async (e) => {
+  if (e.target.id === 'alert-remove') {
+    if (confirm(`ลบช่องทางแจ้งเตือนของ "${alertsState.customer}" ทั้งหมด?\nเหตุการณ์ของลูกค้ารายนี้จะส่งเข้าช่องทางกลางตามปกติ`)) saveAlerts({ remove: true }, 'ลบช่องทางของลูกค้ารายนี้แล้ว');
+    return;
+  }
   const form = e.target.closest('form.alert-form');
   if (!form) return;
   const name = form.dataset.ch;
@@ -1842,7 +1975,7 @@ $('#alerts-body').addEventListener('click', async (e) => {
     btn.disabled = true;
     btn.textContent = 'กำลังทดสอบ…';
     const { values } = alertFormValues(form);
-    if (await saveAlerts({ channels: { [name]: values } })) toastTestResult(await api('/api/test-alert', { method: 'POST', body: { channel: name } }));
+    if (await saveAlerts({ channels: { [name]: values } })) toastTestResult(await api('/api/test-alert', { method: 'POST', body: { channel: name, customer: alertsState.customer } }));
     else (btn.disabled = false), (btn.textContent = 'บันทึกและทดสอบ');
     return;
   }
@@ -1993,7 +2126,11 @@ function renderKeys() {
   el.innerHTML = `
     <h3 class="keys-h">API key ของลูกค้า <span class="hint">แยก key ต่อลูกค้า — รู้ว่าข้อมูลมาจากลูกค้ารายไหน (ชื่อที่ agent บอกมาเองปลอมได้ แต่ key ปลอมไม่ได้) · key หลุดปิดได้ทีละราย</span></h3>
     <form class="inline-form" id="key-add">
-      <input name="customer" placeholder="ชื่อลูกค้า เช่น บริษัท ก" maxlength="40" required aria-label="ชื่อลูกค้า">
+      ${
+        scoped()
+          ? `<select name="customer" required aria-label="ลูกค้า">${state.customers.map((c) => `<option>${esc(c.name)}</option>`).join('')}</select>`
+          : `<input name="customer" placeholder="ชื่อลูกค้า เช่น บริษัท ก" maxlength="40" required aria-label="ชื่อลูกค้า" list="customer-names" autocomplete="off"><datalist id="customer-names">${state.customers.map((c) => `<option value="${esc(c.name)}">`).join('')}</datalist>`
+      }
       <input name="label" placeholder="หมายเหตุ (ไม่บังคับ) เช่น server QA" maxlength="60" aria-label="หมายเหตุ">
       <button class="btn primary">สร้าง key</button>
     </form>
@@ -2001,10 +2138,10 @@ function renderKeys() {
     <div class="table-wrap"><table class="tbl">
       <thead><tr><th>ลูกค้า</th><th>key</th><th class="hide-sm">สร้างเมื่อ</th><th>ใช้ล่าสุด</th><th>สถานะ</th><th></th></tr></thead>
       <tbody>${rows || '<tr style="cursor:default"><td colspan="6" class="hint">ยังไม่มี — สร้าง key ให้ลูกค้าแต่ละรายด้านบน</td></tr>'}
-      <tr style="cursor:default"><td><b>key กลาง</b><div class="hint">ใช้ร่วมกันทุกเครื่อง (แบบเดิม) — agent ไม่ถูกจัดเข้าลูกค้ารายใด</div></td><td class="mono">${collector?.apiKey ? esc(collector.apiKey.slice(0, 6)) + '…' : '—'}</td><td class="hide-sm"></td><td></td>
+      ${scoped() ? '' : `<tr style="cursor:default"><td><b>key กลาง</b><div class="hint">ใช้ร่วมกันทุกเครื่อง (แบบเดิม) — agent ไม่ถูกจัดเข้าลูกค้ารายใด</div></td><td class="mono">${collector?.apiKey ? esc(collector.apiKey.slice(0, 6)) + '…' : '—'}</td><td class="hide-sm"></td><td></td>
         <td>${d.sharedKey ? '<span class="status-on">● ใช้งานได้</span>' : '<span class="status-off">● ปิดอยู่</span>'}</td>
         <td class="num" style="white-space:nowrap"><button class="btn small" data-shared-toggle="${d.sharedKey ? '' : '1'}">${d.sharedKey ? 'ปิด' : 'เปิดใช้'}</button>
-          <button class="btn small" data-shared-rotate>สร้างใหม่</button></td></tr>
+          <button class="btn small" data-shared-rotate>สร้างใหม่</button></td></tr>`}
       </tbody></table></div>`;
 }
 
@@ -2016,6 +2153,7 @@ $('#keys-body').addEventListener('submit', async (e) => {
     const k = await api('/api/keys', { method: 'POST', body: { customer: f.elements.customer.value, label: f.elements.label.value } });
     keysState.secret = k;
     await loadKeys();
+    syncCustomers();
     toast({ title: `สร้าง key ของ ${k.customer} แล้ว`, body: 'คัดลอกเก็บไว้ตอนนี้ — key แสดงครั้งเดียว', color: 'var(--good)' });
   } catch (err) {
     toast({ title: 'สร้าง key ไม่สำเร็จ', body: err.message, color: 'var(--sev-critical)' });
@@ -2074,7 +2212,21 @@ const PERM_TH = {
   settings: 'ตั้งค่าแจ้งเตือน, ซอฟต์แวร์ที่เฝ้าข่าวช่องโหว่',
   users: 'จัดการผู้ใช้, ดูบันทึกการใช้งาน',
 };
-const usersState = { list: [], secret: null };
+const usersState = { list: [], secret: null, editing: null };
+
+// ตัวเลือก "เห็นทุกลูกค้า / เฉพาะที่เลือก" — customers = null คือทุกลูกค้า
+function customerPicker(id, customers) {
+  const names = [...new Set([...state.customers.map((c) => c.name), ...(customers || [])])].sort((a, b) => a.localeCompare(b, 'th'));
+  const some = Array.isArray(customers);
+  return `<div class="cust-pick" data-pick>
+    <span>เห็นข้อมูลของ</span>
+    <label><input type="radio" name="scope-${id}" value="all" ${some ? '' : 'checked'}> ทุกลูกค้า</label>
+    <label><input type="radio" name="scope-${id}" value="some" ${some ? 'checked' : ''}> เฉพาะลูกค้าที่เลือก</label>
+    <div class="cust-list" ${some ? '' : 'hidden'}>${
+      names.map((n) => `<label><input type="checkbox" value="${esc(n)}" ${some && customers.includes(n) ? 'checked' : ''}> ${esc(n)}</label>`).join('') || '<span class="hint">ยังไม่มีลูกค้า — สร้าง API key ของลูกค้าที่การ์ด "เชื่อมต่อ Server" ก่อน</span>'
+    }</div></div>`;
+}
+const pickedCustomers = (el) => (el.querySelector('input[type=radio]:checked')?.value === 'some' ? [...el.querySelectorAll('input[type=checkbox]:checked')].map((x) => x.value) : null);
 
 async function loadUsers() {
   const d = await api('/api/users');
@@ -2094,19 +2246,26 @@ function renderUsers() {
   $('#user-add-role').innerHTML = Object.entries(state.roles)
     .map(([k, r]) => `<option value="${esc(k)}" ${k === 'viewer' ? 'selected' : ''}>${esc(r.label)}</option>`)
     .join('');
+  $('#user-add-scope').innerHTML = customerPicker('new', null);
+  $('#user-add-scope').hidden = $('#user-add-role').value === 'admin' || !state.customers.length;
   const sec = usersState.secret;
   $('#user-secret').innerHTML = sec
     ? `<div class="secret-box">รหัสผ่านชั่วคราวของ <b>${esc(sec.username)}</b> — แสดงครั้งเดียว ส่งให้เจ้าของบัญชีทางช่องทางที่ปลอดภัย (ระบบจะบังคับให้ตั้งรหัสใหม่ตอน login ครั้งแรก)
         ${copyCmd(sec.password)}<div class="af-actions"><button type="button" class="btn small" data-user-hide>ส่งให้แล้ว ซ่อน</button></div></div>`
     : '';
   $('#users-body').innerHTML = `<div class="table-wrap"><table class="tbl">
-    <thead><tr><th>ชื่อผู้ใช้</th><th>บทบาท</th><th>สถานะ</th><th class="hide-sm">login ล่าสุด</th><th></th></tr></thead><tbody>
+    <thead><tr><th>ชื่อผู้ใช้</th><th>บทบาท</th><th>ลูกค้าที่ดูแล</th><th>สถานะ</th><th class="hide-sm">login ล่าสุด</th><th></th></tr></thead><tbody>
     ${usersState.list
       .map((u) => {
         const self = u.username === me;
         return `<tr class="${u.disabled ? 'off' : ''}" style="cursor:default">
           <td><b>${esc(u.username)}</b>${self ? ' <span class="hint">(คุณ)</span>' : ''}</td>
           <td>${self ? esc(state.roles[u.role]?.label || u.role) : roleSelect(u.role, `class="inline" data-user-role="${u.id}" aria-label="บทบาทของ ${esc(u.username)}"`)}</td>
+          <td>${
+            u.role === 'admin'
+              ? '<span class="hint">ทุกลูกค้า</span>'
+              : `<button class="btn small scope-btn" data-user-scope="${u.id}" title="${esc(u.customers ? u.customers.join(', ') : 'เห็นทุกลูกค้า')} — คลิกเพื่อแก้">${esc(u.customers ? u.customers.join(', ') || '(ไม่มี)' : 'ทุกลูกค้า')} ✎</button>`
+          }</td>
           <td>${u.disabled ? '<span class="status-off">● ระงับ</span>' : u.mustChange ? '<span class="hint">รอตั้งรหัสผ่าน</span>' : '<span class="status-on">● ใช้งานได้</span>'}</td>
           <td class="time hide-sm">${u.lastLogin ? ago(u.lastLogin) : '<span class="hint">ยังไม่เคย</span>'}</td>
           <td class="num" style="white-space:nowrap">${
@@ -2115,7 +2274,12 @@ function renderUsers() {
               : `<button class="btn small" data-user-reset="${u.id}" data-name="${esc(u.username)}">รีเซ็ตรหัส</button>
             <button class="btn small" data-user-disable="${u.id}" data-name="${esc(u.username)}" data-disabled="${u.disabled ? '' : '1'}">${u.disabled ? 'เปิดใช้' : 'ระงับ'}</button>
             <button class="btn small" data-user-del="${u.id}" data-name="${esc(u.username)}">ลบ</button>`
-          }</td></tr>`;
+          }</td></tr>${
+            usersState.editing === u.id && u.role !== 'admin'
+              ? `<tr style="cursor:default"><td colspan="6">${customerPicker(u.id, u.customers)}
+                <div class="af-actions"><button class="btn primary small" data-scope-save="${u.id}" data-name="${esc(u.username)}">บันทึก</button><button class="btn small" data-scope-cancel>ยกเลิก</button></div></td></tr>`
+              : ''
+          }`;
       })
       .join('')}</tbody></table></div>`;
   $('#roles-table').innerHTML = `<table class="tbl" style="margin-top:6px"><thead><tr><th>บทบาท</th><th>ทำอะไรได้</th></tr></thead><tbody>
@@ -2131,7 +2295,7 @@ $('#user-add').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = e.target;
   try {
-    const r = await api('/api/users', { method: 'POST', body: { username: f.elements.username.value.trim(), role: f.elements.role.value } });
+    const r = await api('/api/users', { method: 'POST', body: { username: f.elements.username.value.trim(), role: f.elements.role.value, customers: f.elements.role.value === 'admin' ? null : pickedCustomers($('#user-add-scope')) } });
     usersState.secret = { username: r.user.username, password: r.password };
     f.reset();
     await loadUsers();
@@ -2142,6 +2306,8 @@ $('#user-add').addEventListener('submit', async (e) => {
 });
 
 $('#users-card').addEventListener('change', async (e) => {
+  if (e.target.id === 'user-add-role') $('#user-add-scope').hidden = e.target.value === 'admin' || !state.customers.length;
+  if (e.target.matches('[data-pick] input[type=radio]')) e.target.closest('[data-pick]').querySelector('.cust-list').hidden = e.target.value !== 'some';
   const sel = e.target.closest('[data-user-role]');
   if (!sel) return;
   try {
@@ -2156,7 +2322,7 @@ $('#users-card').addEventListener('change', async (e) => {
 
 $('#users-card').addEventListener('click', async (e) => {
   const t = e.target;
-  const b = t.closest('[data-user-reset],[data-user-disable],[data-user-del],[data-user-hide],[data-copy]');
+  const b = t.closest('[data-user-reset],[data-user-disable],[data-user-del],[data-user-hide],[data-copy],[data-user-scope],[data-scope-save],[data-scope-cancel]');
   if (!b) return;
   try {
     if (b.dataset.copy !== undefined) {
@@ -2169,8 +2335,18 @@ $('#users-card').addEventListener('click', async (e) => {
       usersState.secret = null;
       return renderUsers();
     }
+    if (b.dataset.userScope || b.dataset.scopeCancel !== undefined) {
+      const id = Number(b.dataset.userScope) || null;
+      usersState.editing = usersState.editing === id ? null : id;
+      return renderUsers();
+    }
     const name = b.dataset.name;
-    if (b.dataset.userReset) {
+    if (b.dataset.scopeSave) {
+      const customers = pickedCustomers(b.closest('td'));
+      await api(`/api/users/${b.dataset.scopeSave}`, { method: 'POST', body: { customers } });
+      usersState.editing = null;
+      toast({ title: `${name} เห็น${customers ? `เฉพาะ ${customers.join(', ')}` : 'ทุกลูกค้า'}`, body: 'ผู้ใช้คนนั้นต้อง login ใหม่', color: 'var(--accent)' });
+    } else if (b.dataset.userReset) {
       if (!confirm(`รีเซ็ตรหัสผ่านของ ${name}?\nรหัสเดิมใช้ไม่ได้ทันที และ ${name} จะถูกออกจากระบบทุกเครื่อง`)) return;
       const r = await api(`/api/users/${b.dataset.userReset}/reset`, { method: 'POST' });
       usersState.secret = { username: r.user.username, password: r.password };
@@ -2246,6 +2422,25 @@ async function loadAudit(more = false) {
 $('#audit-user').addEventListener('change', () => loadAudit());
 $('#audit-more').addEventListener('click', () => loadAudit(true));
 
+/* ---------- มีอะไรใหม่ ---------- */
+const whatsNewKey = () => `sentinel-whatsnew-${state.me?.username || ''}`;
+async function showWhatsNew(auto) {
+  const w = await api('/api/whatsnew');
+  if (!w.items.length) return auto ? undefined : toast({ title: `Sentinel v${w.version}`, body: 'ไม่มีรายการใหม่ของรุ่นนี้', color: 'var(--accent)' });
+  // ขึ้นเองเฉพาะหลังอัปเดต และครั้งเดียวต่อผู้ใช้ต่อเบราว์เซอร์
+  if (auto && (!w.updated || storage(() => localStorage.getItem(whatsNewKey())) === w.version)) return;
+  $('#wn-title').textContent = `มีอะไรใหม่ใน v${w.version}`;
+  $('#wn-list').innerHTML = w.items.map((i) => `<li><b>${esc(i.title)}</b><span>${esc(i.text)}</span></li>`).join('');
+  $('#wn-more').href = `https://github.com/Sing254463/sentinel/blob/v${encodeURIComponent(w.version)}/CHANGELOG.md`;
+  const d = $('#whatsnew');
+  if (d.open) return;
+  d.addEventListener('close', () => storage(() => localStorage.setItem(whatsNewKey(), w.version)), { once: true });
+  d.showModal();
+}
+document.addEventListener('click', (e) => {
+  if (e.target.closest('[data-whatsnew]')) showWhatsNew(false).catch(() => {});
+});
+
 /* ---------- boot ---------- */
 async function refreshAll() {
   await loadBlocks();
@@ -2279,6 +2474,8 @@ async function boot() {
   state.info = await api('/api/info');
   renderInfo();
   setupOsNotify();
+  state.customer = storage(() => localStorage.getItem('sentinel-customer')) || '';
+  await loadCustomers();
   await refreshAll();
   await loadNotifs();
   await loadCollector().catch(() => {});
@@ -2290,6 +2487,7 @@ async function boot() {
   loadVulns();
   loadSession().catch(() => {});
   connect();
+  showWhatsNew(true).catch(() => {});
   setInterval(() => collector?.agents.length && renderCollector(), 30_000); // อัปเดต "ติดต่อล่าสุด"
   setInterval(() => api('/api/info').then((i) => ((state.info = i), renderInfo())).catch(() => {}), 30_000);
   setInterval(() => renderFeed(), 60_000);

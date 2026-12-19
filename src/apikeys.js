@@ -49,10 +49,16 @@ export function resolveKey(key, ip = '') {
 
 const CUSTOMER_RE = /^[^/\\:<>"|?*\x00-\x1f]{1,40}$/;
 
+/** ชื่อลูกค้าที่จัดรูปแล้ว — โยน error ถ้าใช้ไม่ได้ */
+export function cleanCustomer(customer) {
+  const name = typeof customer === 'string' ? customer.trim().replace(/\s+/g, ' ') : '';
+  if (!CUSTOMER_RE.test(name)) throw Object.assign(new Error('ชื่อลูกค้าต้องยาว 1–40 ตัว และห้ามมีอักขระ / \\ : < > " | ? *'), { status: 400 });
+  return name;
+}
+
 export function createKey(customer, label, by) {
-  customer = String(customer || '').trim().replace(/\s+/g, ' ');
+  customer = cleanCustomer(customer);
   label = String(label || '').trim().slice(0, 60);
-  if (!CUSTOMER_RE.test(customer)) throw Object.assign(new Error('ชื่อลูกค้าต้องยาว 1–40 ตัว และห้ามมีอักขระ / \\ : < > " | ? *'), { status: 400 });
   const key = `snt_${crypto.randomBytes(24).toString('base64url')}`;
   const r = db
     .prepare('INSERT INTO api_keys(customer, label, hash, prefix, created, created_by) VALUES(?, ?, ?, ?, ?, ?)')

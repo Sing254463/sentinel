@@ -69,6 +69,7 @@ export function record(ev) {
     status: ev.status ?? null,
     source: ev.source ?? 'sensor',
   };
+  e.customer = store.customerOf(e.source); // '' = ไม่ได้มาจาก API key ของลูกค้า
   e.id = store.insertEvent(e);
   bus.emit('event', e);
   if (e.source !== 'session') alertEvent(e); // ตอนผู้ใช้ทดสอบเว็บตัวเอง ไม่ต้องส่ง LINE/Discord

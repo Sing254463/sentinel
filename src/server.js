@@ -2,7 +2,7 @@
 import crypto from 'node:crypto';
 import { config, updateConfig } from './config.js';
 import { startCollector } from './collector.js';
-import { pruneOld } from './db.js';
+import { pruneOld, getMeta, setMeta } from './db.js';
 import { startSensor } from './sensor.js';
 import { startDashboard } from './dashboard.js';
 import { startLogWatch } from './logwatch.js';
@@ -12,6 +12,7 @@ import { startVulnFeed } from './vulnfeed.js';
 import { startExploit } from './exploit.js';
 import { serverMode, ensureAdmin, pruneAuth } from './auth.js';
 import { dashboardTls } from './tls.js';
+import { recordVersion } from './whatsnew.js';
 
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1']);
 
@@ -25,6 +26,20 @@ function checkServerMode() {
     `โหมด server เปิดแดชบอร์ดให้เครื่องอื่นเข้า (${host}) แต่ยังไม่มี HTTPS — ` +
       'ใส่ไฟล์ใบรับรองใน tls.certFile + tls.keyFile (หรือ tls.pfxFile) หรือวางไว้หลัง reverse proxy ที่ทำ HTTPS แล้วตั้ง server.behindProxy = true และ dashboard.host = "127.0.0.1"',
   );
+}
+
+/**
+ * ค่าเริ่มต้นของการเก็บประวัติเปลี่ยนจาก 30 เป็น 90 วันใน v0.6.0
+ * รุ่นก่อนคัดลอกค่าเริ่มต้นลง config.json ให้ตั้งแต่เปิดครั้งแรก ค่า 30 ในไฟล์จึงแทบทั้งหมดไม่ได้มาจากการเลือกเอง -> ปรับให้ครั้งเดียว
+ * ค่าอื่น (เช่น 60, 365, 0) ไม่แตะ และถ้าตั้งกลับเป็น 30 หลังจากนี้ จะใช้ 30 ตามที่ตั้ง
+ */
+function keepNinetyDays() {
+  if (getMeta('retention90')) return;
+  if (Number(config.storage.retentionDays) === 30) {
+    updateConfig(['storage', 'retentionDays'], 90);
+    console.log('[sentinel] เก็บประวัติเพิ่มจาก 30 เป็น 90 วัน (ค่าเริ่มต้นใหม่ของ v0.6.0) — ถ้าต้องการ 30 วันตามเดิม แก้ storage.retentionDays ใน config.json');
+  }
+  setMeta('retention90', '1');
 }
 
 function listening(server, name, port) {
@@ -44,6 +59,7 @@ export async function startSentinel() {
   }
 
   checkServerMode();
+  recordVersion();
   const initialAdmin = serverMode() ? await ensureAdmin() : null;
 
   const servers = [];
@@ -81,6 +97,7 @@ export async function startSentinel() {
   startVulnFeed(); // ข่าวช่องโหว่ใหม่ (NVD / KEV / GitHub / RSS) + ดึงลายเซ็นตรวจจับมาอัปเดตตัวตรวจจับ — เบื้องหลังเช่นกัน
   startExploit(); // ตรวจหา nuclei ไว้ล่วงหน้า (เฉพาะเมื่อเปิด exploit.enabled)
   await startCollector(); // เปิดเฉพาะเมื่อ collector.enabled = true (พอร์ตชนจะไม่ทำให้ระบบหลักล้ม)
+  keepNinetyDays();
   // retentionDays = 0 -> เก็บประวัติไว้ตลอด ไม่ลบ
   const prune = () => {
     if (config.storage.retentionDays > 0) pruneOld(config.storage.retentionDays);

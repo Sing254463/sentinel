@@ -16,11 +16,13 @@
     </div>
     <button class="mode" id="mode" title="คลิกเพื่อสลับโหมด"></button>
     <div class="spacer"></div>
+    <select id="customer" class="cust-sel" aria-label="ลูกค้า" title="เลือกดูทีละลูกค้า" hidden></select>
     <div class="seg" id="range" role="tablist" aria-label="ช่วงเวลา">
       <button data-range="1h">1 ชม.</button>
       <button data-range="24h" class="on">24 ชม.</button>
       <button data-range="7d">7 วัน</button>
       <button data-range="30d">30 วัน</button>
+      <button data-range="90d">90 วัน</button>
     </div>
     <div class="bell-wrap">
       <button class="icon-btn bell" id="bell" title="การแจ้งเตือน" aria-expanded="false" aria-controls="notif">
@@ -144,7 +146,7 @@
     </section>
 
     <section class="grid">
-      <article class="card">
+      <article class="card" id="blocks-card">
         <header><h2>IP ที่ถูกบล็อก</h2></header>
         <form class="inline-form" id="block-form">
           <input name="ip" placeholder="IP เช่น 203.0.113.5" required aria-label="IP">
@@ -166,7 +168,7 @@
     <section class="card" id="alerts-card">
       <header>
         <h2>ตั้งค่าการแจ้งเตือน</h2>
-        <span class="hint">เลือกช่องทางและระดับความรุนแรงที่จะส่ง — แต่ละช่องทางตั้งระดับของตัวเองได้ เช่น Discord ทีมรับตั้งแต่ระดับกลาง อีเมลหัวหน้ารับเฉพาะวิกฤต</span>
+        <span class="hint">เลือกช่องทางและระดับความรุนแรงที่จะส่ง — แต่ละช่องทางตั้งระดับของตัวเองได้ เช่น Discord ทีมรับตั้งแต่ระดับกลาง อีเมลหัวหน้ารับเฉพาะวิกฤต · แยกช่องทางตามลูกค้าได้</span>
       </header>
       <div id="alerts-body"><div class="hint">กำลังโหลด…</div></div>
     </section>
@@ -180,10 +182,12 @@
         <input name="username" placeholder="ชื่อผู้ใช้ เช่น somchai.it" aria-label="ชื่อผู้ใช้" required autocomplete="off">
         <select name="role" aria-label="บทบาท" id="user-add-role"></select>
         <button class="btn primary">เพิ่มผู้ใช้</button>
+        <div id="user-add-scope" class="user-add-scope"></div>
       </form>
       <div id="user-secret"></div>
       <div id="users-body"><div class="hint">กำลังโหลด…</div></div>
-      <details class="role-help"><summary class="hint">แต่ละบทบาททำอะไรได้บ้าง</summary><div id="roles-table"></div></details>
+      <details class="role-help"><summary class="hint">แต่ละบทบาททำอะไรได้บ้าง</summary><div id="roles-table"></div>
+        <p class="hint" style="margin:8px 0 0"><b>ผู้ใช้ที่จำกัดลูกค้า</b> เห็นเฉพาะเหตุการณ์ agent และ API key ของลูกค้าที่เลือก และเห็นผลตรวจเว็บเฉพาะที่ตัวเองตรวจ — สิทธิ์ที่มีผลทั้งระบบ (บล็อก IP, สลับโหมด, ยิงทดสอบ, ตั้งค่า, จัดการผู้ใช้) จะถูกตัดออกแม้บทบาทจะมี</p></details>
     </section>
 
     <section class="card" id="audit-card" hidden>
@@ -252,6 +256,12 @@
     <header><h2 id="d-title">รายละเอียด</h2><button class="icon-btn" id="d-close" aria-label="ปิด">✕</button></header>
     <div class="drawer-body" id="d-body"></div>
   </aside>
+
+  <dialog class="whatsnew" id="whatsnew" aria-labelledby="wn-title">
+    <h2 id="wn-title"></h2>
+    <ul id="wn-list"></ul>
+    <form method="dialog"><a class="hint" id="wn-more" target="_blank" rel="noopener noreferrer">ดูรายการทั้งหมด</a><button class="btn primary" autofocus>เข้าใจแล้ว</button></form>
+  </dialog>
 
   <div class="tooltip" id="tip" role="tooltip" hidden></div>
   <div class="toasts" id="toasts" aria-live="polite"></div>

@@ -11,7 +11,7 @@ import { checkResponse } from './behavior.js';
 import { record, pickHeaders, currentScore } from './pipeline.js';
 import { DEFENSE, defenseFor } from './defense.js';
 import { mitreFor } from './mitre.js';
-import { configuredChannels, testAlert, alertSettings, saveAlertSettings } from './alerts.js';
+import { configuredChannels, testAlert, alertSettings, saveAlertSettings, alertCustomers } from './alerts.js';
 import { trapList } from './honeypot.js';
 import { collectorStatus, setCollectorEnabled } from './collector.js';
 import { listAgents, removeAgent } from './agents.js';
@@ -21,7 +21,8 @@ import { renderScanReport } from './report.js';
 import { listVulns, markVulnsRead, refreshVulnFeed, vulnStatus } from './vulnfeed.js';
 import { exploitStatus, runExploitScan, stopExploitScan, detectNuclei } from './exploit.js';
 import { createWebServer, dashboardTls } from './tls.js';
-import { resolveKey, listKeys, createKey, setKeyDisabled, deleteKey, sharedKeyEnabled } from './apikeys.js';
+import { resolveKey, listKeys, getKey, createKey, setKeyDisabled, deleteKey, sharedKeyEnabled, cleanCustomer } from './apikeys.js';
+import { VERSION, whatsNew } from './whatsnew.js';
 import * as auth from './auth.js';
 
 const PUBLIC = path.join(ROOT, 'public');
@@ -35,6 +36,7 @@ const RANGES = {
   '24h': { ms: 24 * 3600_000, bucket: 3600_000 },
   '7d': { ms: 7 * 24 * 3600_000, bucket: 6 * 3600_000 },
   '30d': { ms: 30 * 24 * 3600_000, bucket: 24 * 3600_000 },
+  '90d': { ms: 90 * 24 * 3600_000, bucket: 24 * 3600_000 },
 };
 
 function safeEqual(a, b) {
@@ -108,6 +110,27 @@ function permFor(method, p) {
   return method === 'GET' || method === 'HEAD' ? 'view' : 'users';
 }
 
+/** API ที่ผู้ใช้ซึ่งจำกัดลูกค้าเรียกได้ — ทุกตัวในนี้ต้องกรองตามลูกค้าที่ดูแล หรือเป็นข้อมูลที่ไม่เกี่ยวกับลูกค้า
+    ไม่อยู่ในตาราง = ปฏิเสธ (เพิ่ม API ใหม่แล้วลืมคิดเรื่องขอบเขต จะเรียกไม่ได้ ไม่ใช่ข้อมูลรั่ว) */
+const SCOPED_ROUTES = [
+  /^GET \/api\/(stream|info|overview|events|events\/\d+|export\.csv|customers|collector|keys|scans|scans\/\d+|defense|kev|vulns|whatsnew)$/,
+  /^GET \/report\/scan\/\d+$/,
+  /^DELETE \/api\/(agents\/.+|keys\/\d+|scans\/\d+)$/,
+  /^POST \/api\/(keys|keys\/download|keys\/\d+|scan\/check|scan\/zap|kev\/refresh|vulns\/refresh|vulns\/read)$/,
+];
+
+const NO_CUSTOMER = '/'; // ?customer=/ = เหตุการณ์ที่ไม่ได้มาจาก key ของลูกค้า (ชื่อลูกค้าห้ามมี / จึงไม่ชนกัน)
+const fail = (status, message) => Object.assign(new Error(message), { status });
+
+/** ลูกค้าที่คำขอนี้ดูได้ = ขอบเขตของผู้ใช้ ตัดด้วย ?customer= ที่เลือกไว้บนหน้าเว็บ (null = ทั้งหมด) */
+function customersFor(user, url) {
+  const want = url.searchParams.get('customer');
+  if (!want) return auth.scopeOf(user);
+  const name = want === NO_CUSTOMER ? '' : want;
+  if (!auth.inScope(user, name)) throw fail(403, 'บัญชีของคุณไม่ได้ดูแลลูกค้ารายนี้');
+  return [name];
+}
+
 // แอป desktop ที่ผูกกับ 127.0.0.1: รับเฉพาะ Host ของเครื่องนี้ — กัน DNS rebinding (เว็บอื่นแอบอ่านแดชบอร์ดผ่านโดเมนที่ชี้มา 127.0.0.1)
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1']);
 function hostAllowed(req) {
@@ -121,11 +144,57 @@ function rangeOf(url) {
   return { ...r, since: Date.now() - r.ms };
 }
 
+/* ---------- ภาพรวม ----------
+   SQLite ทำงานแบบรอผล ระหว่างคำนวณ server ตอบใครไม่ได้ และหน้าเว็บทุกหน้าขอใหม่ทุกครั้งที่มีเหตุการณ์
+   -> จำผลไว้ตามเวลาที่ใช้คำนวณ (20 เท่า ไม่เกิน 1 นาที): ข้อมูลน้อยแทบไม่จำ ข้อมูลมากก็กินเวลา server ไม่เกินราว 5% */
+const overviewCache = new Map();
+function cachedOverview(range, customers) {
+  const key = JSON.stringify([range.ms, customers && [...customers].sort()]);
+  const now = Date.now();
+  const hit = overviewCache.get(key);
+  if (hit && hit.until > now) return hit.data;
+  const t = performance.now();
+  const data = { since: range.since, bucket: range.bucket, now, ...store.overview(range.since, range.bucket, customers) };
+  overviewCache.set(key, { data, until: now + Math.min(20 * (performance.now() - t), 60_000) });
+  if (overviewCache.size > 200) for (const [k, v] of overviewCache) if (v.until <= now) overviewCache.delete(k);
+  return data;
+}
+
 /* ---------- SSE ---------- */
-const clients = new Set();
+const clients = new Map(); // res -> { user, checked }
+// สิ่งที่ส่งให้ผู้ใช้ซึ่งจำกัดลูกค้า — ชนิดที่ไม่อยู่ในนี้ (block, session, exploit, …) ไม่ส่ง
+const SCOPED_STREAM = {
+  event: (user, e) => auth.inScope(user, e.customer) && e,
+  agent: (user, a) => auth.inScope(user, a.agent?.customer) && a,
+  config: () => ({}), // บอกแค่ว่าค่าตั้งเปลี่ยน ให้หน้าเว็บโหลดใหม่
+  vulnfeed: (user, v) => v,
+  sigfeed: (user, s) => s,
+};
+
+/** ออกจากระบบ / หมดอายุ / ถูกระงับ / เปลี่ยนสิทธิ์หรือลูกค้าที่ดูแล -> ตัดการเชื่อมต่อที่เปิดค้างไว้ด้วย (ตรวจซ้ำได้บ่อยสุดวินาทีละครั้ง) */
+function streamAlive(res, c) {
+  if (c.user.local) return true;
+  const now = Date.now();
+  if (now - c.checked < 1000) return true;
+  c.checked = now;
+  if (auth.sessionAlive(c.user.sid)) return true;
+  clients.delete(res);
+  res.end();
+  return false;
+}
+
 function broadcast(kind, data) {
-  const msg = `event: ${kind}\ndata: ${JSON.stringify(data)}\n\n`;
-  for (const res of clients) res.write(msg);
+  const pack = (d) => `event: ${kind}\ndata: ${JSON.stringify(d)}\n\n`;
+  const full = pack(data);
+  for (const [res, c] of clients) {
+    if (!streamAlive(res, c)) continue;
+    if (auth.scopeOf(c.user) === null) {
+      res.write(full);
+      continue;
+    }
+    const own = Object.hasOwn(SCOPED_STREAM, kind) && SCOPED_STREAM[kind](c.user, data);
+    if (own) res.write(own === data ? full : pack(own));
+  }
 }
 // kev = CVE ของการโจมตีนี้ที่อยู่ในรายการ CISA KEV (ใช้แสดงป้ายในตาราง)
 const withKev = (e) => ({ ...e, kev: cvesForRules(e.rules).filter((c) => kevEntry(c)) });
@@ -139,7 +208,7 @@ bus.on('vulnfeed', (v) => broadcast('vulnfeed', v));
 bus.on('sigfeed', (s) => broadcast('sigfeed', s));
 bus.on('exploit', (e) => broadcast('exploit', e));
 setInterval(() => {
-  for (const res of clients) res.write(': ping\n\n');
+  for (const [res, c] of clients) if (streamAlive(res, c)) res.write(': ping\n\n');
 }, 25_000).unref();
 
 /* ---------- ingest: รับเหตุการณ์จากแอปอื่น ---------- */
@@ -172,15 +241,8 @@ export function ingestOne(item, appName, customer = '') {
 }
 
 /* ---------- router ---------- */
-const pubUser = (u) => u && { username: u.username, role: u.role, roleLabel: auth.ROLES[u.role]?.label || u.role, local: Boolean(u.local), mustChange: Boolean(u.mustChange) };
+const pubUser = (u) => u && { username: u.username, role: u.role, roleLabel: auth.ROLES[u.role]?.label || u.role, local: Boolean(u.local), mustChange: Boolean(u.mustChange), customers: auth.scopeOf(u) };
 const ROLE_INFO = Object.fromEntries(Object.entries(auth.ROLES).map(([k, v]) => [k, { label: v.label, perms: v.perms }]));
-const PKG_VERSION = (() => {
-  try {
-    return JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
-  } catch {
-    return '';
-  }
-})();
 
 async function route(req, res) {
   const url = new URL(req.url, 'http://dashboard.local');
@@ -236,7 +298,7 @@ async function route(req, res) {
   /* ---------- เข้าสู่ระบบ (โหมด server) ---------- */
   if (p === '/api/auth' && req.method === 'GET') {
     const u = userOf(req, url);
-    return json(res, 200, { serverMode: server, user: pubUser(u), perms: auth.permsOf(u), roles: ROLE_INFO, version: PKG_VERSION, tokenRequired: !server && Boolean(config.dashboard.token) });
+    return json(res, 200, { serverMode: server, user: pubUser(u), perms: auth.permsOf(u), roles: ROLE_INFO, version: VERSION, tokenRequired: !server && Boolean(config.dashboard.token) });
   }
   if (p === '/api/login' && req.method === 'POST') {
     if (!server) return json(res, 400, { error: 'แอป desktop ไม่มีระบบ login (ใช้ได้เฉพาะโหมด server)' });
@@ -282,20 +344,36 @@ async function route(req, res) {
     if (write) A('denied', { target: `${req.method} ${p}`, ok: false });
     return json(res, 403, { error: `บทบาท ${auth.ROLES[user.role]?.label || user.role} ไม่มีสิทธิ์ทำรายการนี้` });
   }
+  const scoped = auth.scopeOf(user) !== null;
+  if (scoped && !SCOPED_ROUTES.some((re) => re.test(`${req.method === 'HEAD' ? 'GET' : req.method} ${p}`))) {
+    if (write) A('denied', { target: `${req.method} ${p}`, ok: false });
+    return json(res, 403, { error: 'บัญชีนี้จำกัดเฉพาะลูกค้าที่ดูแล — รายการนี้เกี่ยวกับทั้งระบบ' });
+  }
 
   if (p === '/api/stream') {
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
     res.write('retry: 3000\n\n');
-    clients.add(res);
+    clients.set(res, { user, checked: Date.now() });
     req.on('close', () => clients.delete(res));
     return;
   }
 
+  if (p === '/api/info' && scoped) {
+    // ไม่ส่งชื่อไฟล์ log / ปลายทางเว็บ / ช่องทางแจ้งเตือน ซึ่งเป็นข้อมูลของทั้งระบบ
+    return json(res, 200, {
+      serverMode: server,
+      https: dashboardTls() || (server && Boolean(config.server.behindProxy)),
+      version: VERSION,
+      mode: config.sensor.mode,
+      retentionDays: config.storage.retentionDays,
+      startedAt: runtime.startedAt,
+    });
+  }
   if (p === '/api/info') {
     return json(res, 200, {
       serverMode: server,
       https: dashboardTls() || (server && Boolean(config.server.behindProxy)),
-      version: PKG_VERSION,
+      version: VERSION,
       mode: config.sensor.mode,
       blockSeverity: config.sensor.blockSeverity,
       upstream: config.sensor.upstream,
@@ -307,34 +385,53 @@ async function route(req, res) {
       autoBlock: config.detection.autoBlock && config.sensor.mode === 'block',
       autoBlockScore: config.detection.autoBlockScore,
       autoBlockMinutes: config.detection.autoBlockMinutes,
+      retentionDays: config.storage.retentionDays,
       ...runtime,
     });
   }
 
+  // รายชื่อลูกค้าสำหรับตัวเลือกบนหน้าเว็บ — ผู้ใช้ที่จำกัดลูกค้าได้เฉพาะรายที่ดูแล
+  if (p === '/api/customers' && req.method === 'GET') {
+    const agents = listAgents().filter((a) => a.customer);
+    const names = scoped ? auth.scopeOf(user) : new Set([...listKeys().map((k) => k.customer), ...agents.map((a) => a.customer), ...store.eventCustomers(), ...alertCustomers()]);
+    const customers = [...names]
+      .sort((a, b) => a.localeCompare(b, 'th'))
+      .map((name) => {
+        const own = agents.filter((a) => a.customer === name);
+        return { name, agents: own.length, online: own.filter((a) => a.online).length };
+      });
+    return json(res, 200, { customers });
+  }
+
   if (p === '/api/overview') {
     const r = rangeOf(url);
-    const o = store.overview(r.since, r.bucket);
-    return json(res, 200, { range: url.searchParams.get('range') || '24h', since: r.since, bucket: r.bucket, now: Date.now(), activeBlocks: store.listBlocks().length, blockedRequests: runtime.blockedRequests, ...o });
+    const customers = customersFor(user, url);
+    const o = cachedOverview(r, customers);
+    // รายการบล็อกเป็นของทั้งระบบ ไม่ได้แยกตามลูกค้า
+    const all = customers === null ? { activeBlocks: store.listBlocks().length, blockedRequests: runtime.blockedRequests } : {};
+    return json(res, 200, { range: url.searchParams.get('range') || '24h', ...all, ...o });
   }
 
   if (p === '/api/events' && req.method === 'GET') {
     const r = rangeOf(url);
     const s = url.searchParams;
-    const list = store.listEvents({ since: r.since, severity: s.get('severity'), type: s.get('type'), ip: s.get('ip'), q: s.get('q'), limit: s.get('limit') || 100, offset: s.get('offset') || 0 });
+    const list = store.listEvents({ since: r.since, severity: s.get('severity'), type: s.get('type'), ip: s.get('ip'), q: s.get('q'), customers: customersFor(user, url), limit: s.get('limit') || 100, offset: s.get('offset') || 0 });
     return json(res, 200, { ...list, rows: list.rows.map(withKev) });
   }
 
   const m = /^\/api\/events\/(\d+)$/.exec(p);
   if (m) {
     const e = store.getEvent(Number(m[1]));
-    if (!e) return json(res, 404, { error: 'not found' });
-    return json(res, 200, { event: e, mitre: mitreFor(e), defense: defenseFor(e.type), cves: cveReport(cvesForRules(e.rules)), kevLoaded: kevLoaded(), blocked: store.isBlocked(e.ip), ipScore: Math.round(currentScore(e.ip)) });
+    if (!e || !auth.inScope(user, e.customer)) return json(res, 404, { error: 'not found' });
+    // คะแนน/สถานะบล็อกของ IP รวมจากทุกลูกค้า — ไม่ส่งให้ผู้ใช้ที่จำกัดลูกค้า
+    const ipInfo = scoped ? {} : { blocked: store.isBlocked(e.ip), ipScore: Math.round(currentScore(e.ip)) };
+    return json(res, 200, { event: e, mitre: mitreFor(e), defense: defenseFor(e.type), cves: cveReport(cvesForRules(e.rules)), kevLoaded: kevLoaded(), ...ipInfo });
   }
 
   if (p === '/api/export.csv') {
     const r = rangeOf(url);
-    const rows = store.eventsCsv(r.since);
-    const cols = ['id', 'ts', 'ip', 'method', 'path', 'query', 'type', 'severity', 'score', 'action', 'status', 'source', 'ua', 'evidence', 'mitre'];
+    const rows = store.eventsCsv(r.since, customersFor(user, url));
+    const cols = ['id', 'ts', 'ip', 'method', 'path', 'query', 'type', 'severity', 'score', 'action', 'status', 'customer', 'source', 'ua', 'evidence', 'mitre'];
     for (const r0 of rows) r0.mitre = mitreFor({ type: r0.type, rules: typeof r0.rules === 'string' ? JSON.parse(r0.rules || '[]') : r0.rules }).map((t) => t.id).join(' ');
     const cell = (v) => {
       let s = v == null ? '' : String(v);
@@ -370,8 +467,8 @@ async function route(req, res) {
   const collectorView = () => ({
     ...collectorStatus(),
     sharedKey: sharedKeyEnabled(),
-    apiKey: auth.can(user, 'agents') && sharedKeyEnabled() ? config.ingest.apiKey : '',
-    agents: listAgents(),
+    apiKey: !scoped && auth.can(user, 'agents') && sharedKeyEnabled() ? config.ingest.apiKey : '',
+    agents: listAgents().filter((a) => auth.inScope(user, a.customer)),
   });
   if (p === '/api/collector' && req.method === 'GET') return json(res, 200, collectorView());
   if (p === '/api/collector' && req.method === 'POST') {
@@ -383,14 +480,17 @@ async function route(req, res) {
   const am = /^\/api\/agents\/(.+)$/.exec(p);
   if (am && req.method === 'DELETE') {
     const name = decodeURIComponent(am[1]);
+    const a = listAgents().find((x) => x.name === name);
+    if (!a || !auth.inScope(user, a.customer)) return json(res, 404, { error: 'ไม่พบ agent นี้' });
     A('agent_remove', { target: name });
     return json(res, 200, { ok: removeAgent(name) });
   }
 
   /* ---------- API key ของลูกค้า ---------- */
-  if (p === '/api/keys' && req.method === 'GET') return json(res, 200, { sharedKey: sharedKeyEnabled(), keys: listKeys() });
+  if (p === '/api/keys' && req.method === 'GET') return json(res, 200, { sharedKey: sharedKeyEnabled(), keys: listKeys().filter((k) => auth.inScope(user, k.customer)) });
   if (p === '/api/keys' && req.method === 'POST') {
     const { customer, label } = await readJson(req, 8 * 1024);
+    if (!auth.inScope(user, cleanCustomer(customer))) return json(res, 403, { error: 'บัญชีของคุณไม่ได้ดูแลลูกค้ารายนี้ — ให้ admin เพิ่มให้ก่อน' });
     const k = createKey(customer, label, user.username);
     A('key_create', { target: k.customer, detail: `${k.prefix}… ${k.label}`.trim() });
     return json(res, 200, k); // key เต็มแสดงครั้งเดียว — ระบบเก็บแค่ hash
@@ -398,6 +498,7 @@ async function route(req, res) {
   // ไฟล์ agent ที่ฝัง key ถูกสร้างในเบราว์เซอร์ (server ไม่มี key เต็ม) — ตรงนี้แค่บันทึกว่าใครดาวน์โหลดของลูกค้าไหน
   if (p === '/api/keys/download' && req.method === 'POST') {
     const { customer } = await readJson(req, 4096);
+    if (!auth.inScope(user, customer)) return json(res, 403, { error: 'บัญชีของคุณไม่ได้ดูแลลูกค้ารายนี้' });
     A('agent_download', { target: String(customer || '').slice(0, 40) || 'key กลาง', detail: 'ดาวน์โหลด agent ที่ฝัง API key' });
     return json(res, 200, { ok: true });
   }
@@ -415,6 +516,7 @@ async function route(req, res) {
     return json(res, 200, collectorView());
   }
   const km = /^\/api\/keys\/(\d+)$/.exec(p);
+  if (km && !auth.inScope(user, getKey(Number(km[1]))?.customer)) return json(res, 404, { error: 'ไม่พบ key' });
   if (km && req.method === 'POST') {
     const { disabled } = await readJson(req, 4096);
     const k = setKeyDisabled(Number(km[1]), Boolean(disabled));
@@ -439,9 +541,9 @@ async function route(req, res) {
     if (p === '/api/users' && req.method === 'GET') return json(res, 200, { users: auth.listUsers(), roles: ROLE_INFO });
     try {
       if (p === '/api/users' && req.method === 'POST') {
-        const { username, role } = await readJson(req, 8 * 1024);
-        const r = await auth.createUser(username, role);
-        A('user_create', { target: r.user.username, detail: `บทบาท ${auth.ROLES[role].label}` });
+        const { username, role, customers } = await readJson(req, 64 * 1024);
+        const r = await auth.createUser(username, role, customers);
+        A('user_create', { target: r.user.username, detail: `บทบาท ${auth.ROLES[role].label}${r.user.customers ? `, ลูกค้า: ${r.user.customers.join(', ')}` : ''}` });
         return json(res, 200, r); // รหัสผ่านชั่วคราว แสดงครั้งเดียว
       }
       const um = /^\/api\/users\/(\d+)(\/reset)?$/.exec(p);
@@ -451,9 +553,9 @@ async function route(req, res) {
         return json(res, 200, r);
       }
       if (um && req.method === 'POST') {
-        const b = await readJson(req, 8 * 1024);
-        const u = auth.updateUser(Number(um[1]), { role: b.role, disabled: b.disabled }, user);
-        A('user_update', { target: u.username, detail: [b.role !== undefined && `บทบาท ${auth.ROLES[u.role].label}`, b.disabled !== undefined && (u.disabled ? 'ระงับบัญชี' : 'เปิดใช้บัญชี')].filter(Boolean).join(', ') });
+        const b = await readJson(req, 64 * 1024);
+        const u = auth.updateUser(Number(um[1]), { role: b.role, disabled: b.disabled, customers: b.customers }, user);
+        A('user_update', { target: u.username, detail: [b.role !== undefined && `บทบาท ${auth.ROLES[u.role].label}`, b.disabled !== undefined && (u.disabled ? 'ระงับบัญชี' : 'เปิดใช้บัญชี'), b.customers !== undefined && `ลูกค้า: ${u.customers ? u.customers.join(', ') : 'ทุกลูกค้า'}`].filter(Boolean).join(', ') });
         return json(res, 200, u);
       }
       if (um && req.method === 'DELETE') {
@@ -477,11 +579,17 @@ async function route(req, res) {
   }
 
   /* ---------- ตรวจความปลอดภัยเว็บ ---------- */
+  // ผลตรวจผูกกับ URL ไม่ได้ผูกกับลูกค้า -> ผู้ใช้ที่จำกัดลูกค้าเห็นเฉพาะผลที่ตัวเองตรวจ
+  const scanBy = { by: user.username, ownOnly: scoped };
+  const scanOf = (id) => {
+    const s = getScan(Number(id));
+    return s && (!scoped || s.created_by === user.username) ? s : null;
+  };
   if (p === '/api/scan/check' && req.method === 'POST') {
     const { url: target } = await readJson(req);
     A('scan_check', { target: String(target || '').slice(0, 300) });
     try {
-      return json(res, 200, saveScan(await checkSite(target)));
+      return json(res, 200, saveScan(await checkSite(target), scanBy));
     } catch (e) {
       return json(res, 400, { error: `เปิดหน้าเว็บไม่ได้: ${e.code === 'ECONNREFUSED' ? 'ไม่มีเว็บเปิดอยู่ที่ URL นี้ (ลืมรัน npm run dev หรือเปล่า?)' : e.message}` });
     }
@@ -490,7 +598,7 @@ async function route(req, res) {
     const { content } = await readJson(req, 30 * 1024 * 1024);
     A('scan_zap');
     try {
-      return json(res, 200, saveScan(parseZapReport(content)));
+      return json(res, 200, saveScan(parseZapReport(content), scanBy));
     } catch (e) {
       return json(res, 400, { error: e.message });
     }
@@ -498,7 +606,7 @@ async function route(req, res) {
   // รายงานพร้อมพิมพ์ / บันทึก PDF
   const rm = /^\/report\/scan\/(\d+)$/.exec(p);
   if (rm && req.method === 'GET') {
-    const s = getScan(Number(rm[1]));
+    const s = scanOf(rm[1]);
     if (!s) return json(res, 404, { error: 'not found' });
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" });
     return res.end(renderScanReport(s));
@@ -517,17 +625,19 @@ async function route(req, res) {
     A('session_stop');
     return json(res, 200, (await stopSession()) || { active: false });
   }
-  if (p === '/api/scans' && req.method === 'GET') return json(res, 200, { rows: listScans(), kb: KB });
+  if (p === '/api/scans' && req.method === 'GET') return json(res, 200, { rows: listScans({ by: scoped ? user.username : null }), kb: KB });
   const sm = /^\/api\/scans\/(\d+)$/.exec(p);
   if (sm && req.method === 'GET') {
-    const s = getScan(Number(sm[1]));
+    const s = scanOf(sm[1]);
     return s ? json(res, 200, s) : json(res, 404, { error: 'not found' });
   }
   if (sm && req.method === 'DELETE') {
+    if (!scanOf(sm[1])) return json(res, 404, { error: 'not found' });
     A('scan_delete', { target: sm[1] });
     return json(res, 200, { ok: deleteScan(Number(sm[1])) });
   }
 
+  if (p === '/api/whatsnew' && req.method === 'GET') return json(res, 200, whatsNew((perm) => auth.can(user, perm), server));
   if (p === '/api/defense') return json(res, 200, DEFENSE);
   if (p === '/api/kev' && req.method === 'GET') return json(res, 200, kevStatus());
   if (p === '/api/kev/refresh' && req.method === 'POST') return json(res, 200, await refreshKev({ force: true }));
@@ -550,7 +660,8 @@ async function route(req, res) {
     return json(res, 200, { ok: true, watch: clean });
   }
   if (p === '/api/exploit' && req.method === 'GET') {
-    await detectNuclei();
+    // ปิดการยิงทดสอบอยู่ -> ไม่ต้องหา nuclei: บน Windows การลองเปิดไฟล์ที่ไม่มีอยู่อาจทำให้ทั้งระบบหยุดตอบหลายวินาที
+    if (exploitStatus().enabled) await detectNuclei();
     return json(res, 200, exploitStatus());
   }
   if (p === '/api/exploit/run' && req.method === 'POST') {
@@ -569,9 +680,11 @@ async function route(req, res) {
     return json(res, 200, { stopped: stopExploitScan() });
   }
   if (p === '/api/test-alert' && req.method === 'POST') {
-    const { channel } = await readJson(req).catch(() => ({}));
-    A('alert_test', { target: typeof channel === 'string' ? channel : 'ทุกช่องทาง' });
-    return json(res, 200, await testAlert(typeof channel === 'string' ? channel : undefined));
+    const b = await readJson(req).catch(() => ({}));
+    const channel = typeof b.channel === 'string' ? b.channel : undefined;
+    const customer = typeof b.customer === 'string' ? b.customer : '';
+    A('alert_test', { target: channel || 'ทุกช่องทาง', detail: customer && `ลูกค้า ${customer}` });
+    return json(res, 200, await testAlert(channel, customer));
   }
   if (p === '/api/alerts' && req.method === 'GET') return json(res, 200, alertSettings());
   if (p === '/api/alerts' && req.method === 'POST') {
@@ -581,7 +694,7 @@ async function route(req, res) {
       const body = await readJson(req);
       const st = saveAlertSettings(body);
       // บันทึกแค่ว่าแก้ช่องทางไหน — ไม่บันทึกค่า (มี secret)
-      A('alerts_save', { detail: [...Object.keys(body.channels || {}), ...(body.clear || []).map((c) => `ลบ ${c}`), body.minSeverity && 'ค่ารวม'].filter(Boolean).join(', ') });
+      A('alerts_save', { target: typeof body.customer === 'string' ? body.customer : '', detail: [...Object.keys(body.channels || {}), ...(body.clear || []).map((c) => `ลบ ${c}`), body.minSeverity && 'ค่ารวม', body.only !== undefined && (body.only ? 'ส่งเฉพาะช่องทางของลูกค้า' : 'ส่งช่องทางกลางด้วย'), body.remove && 'ลบช่องทางของลูกค้าทั้งหมด'].filter(Boolean).join(', ') });
       bus.emit('config', { alerts: true });
       return json(res, 200, st);
     } catch (err) {

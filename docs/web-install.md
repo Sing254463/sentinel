@@ -8,7 +8,7 @@
  server ลูกค้า C  ─ agent ─┘                                                              (เบราว์เซอร์ + login)
 ```
 
-ในคู่มือนี้ใช้ชื่อตัวอย่าง `sentinel.example.com` และรุ่น `0.5.2` ให้เปลี่ยนเป็นของคุณ
+ในคู่มือนี้ใช้ชื่อตัวอย่าง `sentinel.example.com` และรุ่น `0.6.0` ให้เปลี่ยนเป็นของคุณ
 
 - [1. เตรียมก่อนติดตั้ง](#1-เตรียมก่อนติดตั้ง)
 - [2. ติดตั้งบน server กลาง](#2-ติดตั้งบน-server-กลาง)
@@ -35,13 +35,13 @@ Windows Firewall บน server กลาง ตัวติดตั้งเป
 
 ## 2. ติดตั้งบน server กลาง
 
-**2.1** ดาวน์โหลด `Sentinel-Web-0.5.2.zip` จากหน้า [Releases](https://github.com/Sing254463/sentinel/releases)
+**2.1** ดาวน์โหลด `Sentinel-Web-0.6.0.zip` จากหน้า [Releases](https://github.com/Sing254463/sentinel/releases)
 
 **2.2** เปิด **PowerShell แบบ Run as administrator** แล้วแตก zip ไปไว้ที่ `C:\Sentinel` (ใช้ชื่อโฟลเดอร์ที่ไม่มีเลขรุ่น จะอัปเดตง่าย):
 
 ```powershell
-Expand-Archive "$env:USERPROFILE\Downloads\Sentinel-Web-0.5.2.zip" C:\
-Rename-Item C:\Sentinel-Web-0.5.2 Sentinel
+Expand-Archive "$env:USERPROFILE\Downloads\Sentinel-Web-0.6.0.zip" C:\
+Rename-Item C:\Sentinel-Web-0.6.0 Sentinel
 cd C:\Sentinel
 ```
 
@@ -88,7 +88,9 @@ First login (you must change this password right away):
    | Dev | ทีมพัฒนา | ดูเหตุการณ์, ตรวจความปลอดภัยเว็บ, ยิงทดสอบช่องโหว่ในเป้าที่อนุญาต |
    | Viewer | คนที่ดูอย่างเดียว | ดูอย่างเดียว |
 
-4. **ตั้งการแจ้งเตือน:** การ์ด **"ตั้งค่าการแจ้งเตือน"** → เลือก Office 365 / Discord / Telegram / LINE / Webhook → กด **บันทึกและทดสอบ** ([ค่าที่ต้องใส่ของแต่ละช่องทาง](../README.md#ตั้งค่าการแจ้งเตือน))
+   จะให้เห็นเฉพาะลูกค้าที่ดูแล เลือก **เฉพาะลูกค้าที่เลือก** ตอนเพิ่ม (มีให้เลือกหลังสร้าง key ของลูกค้าในข้อ 4 แล้ว แก้ทีหลังได้ที่คอลัมน์ **ลูกค้าที่ดูแล**) · ผู้ใช้แบบนี้บล็อก IP และยิงทดสอบช่องโหว่ไม่ได้ เพราะมีผลกับทุกลูกค้า ([รายละเอียด](../README.md#จำกัดผู้ใช้ให้เห็นเฉพาะลูกค้าที่ดูแล))
+
+4. **ตั้งการแจ้งเตือน:** การ์ด **"ตั้งค่าการแจ้งเตือน"** → เลือก Office 365 / Discord / Telegram / LINE / Webhook → กด **บันทึกและทดสอบ** ([ค่าที่ต้องใส่ของแต่ละช่องทาง](../README.md#ตั้งค่าการแจ้งเตือน)) · แยกช่องทางต่อลูกค้าได้ที่ **"ช่องทางของ"** ในการ์ดเดียวกัน ([วิธีตั้ง](../README.md#แยกช่องทางตามลูกค้า))
 
 ## 4. เพิ่ม server ลูกค้า
 
@@ -116,6 +118,8 @@ First login (you must change this password right away):
 | อยากทำ | ไปที่ |
 |---|---|
 | ดูว่าใครโจมตีอะไร | **ประวัติการโจมตี** → คลิกแถวเพื่อดูรายละเอียดและวิธีป้องกัน · ค้นหา/กรองได้ · **ส่งออก CSV** ได้ |
+| ดูเฉพาะลูกค้ารายเดียว | ตัวเลือก **ทุกลูกค้า** บนแถบด้านบน → เลือกชื่อลูกค้า (มีผลกับทั้งหน้าและไฟล์ CSV) |
+| ดูย้อนหลัง | ปุ่ม 1 ชม. – **90 วัน** บนแถบด้านบน |
 | ดูภาพรวม | **ไทม์ไลน์การโจมตี**, **ประเภทการโจมตี**, **IP ที่อันตรายที่สุด** |
 | รู้ว่าควรแก้อะไรก่อน | **ควรป้องกันอะไรก่อน** |
 | ตรวจเว็บของเราเอง | **ตรวจความปลอดภัยเว็บ** → ใส่ URL → **ตรวจ** |
@@ -124,6 +128,8 @@ First login (you must change this password right away):
 | เช็กว่า agent ยังทำงาน | **เชื่อมต่อ Server (Agent)** → สถานะ ออนไลน์ / ขาดการติดต่อ |
 
 **ควรรู้:** agent **อ่าน log แล้วแจ้งเตือนเท่านั้น ไม่ได้บล็อกการโจมตีบน server ลูกค้า** การบล็อก IP ในแดชบอร์ดมีผลเฉพาะเว็บที่วางไว้หลังตัวดักจับของ Sentinel ([ดูวิธีวางคั่นหน้าเว็บ](../README.md#ใช้กับแอปจริง)) ถ้าเจอ IP ที่โจมตี server ลูกค้า ให้บล็อกที่ firewall ของ server นั้น
+
+**เก็บประวัติ 90 วัน** เก่ากว่านั้นลบให้เอง ถ้าตกลงกับลูกค้าไว้เป็นอย่างอื่น แก้ `storage.retentionDays` ใน `C:\Sentinel\config.json` แล้วเริ่ม Sentinel ใหม่ (`0` = ไม่ลบ)
 
 เหตุการณ์ที่ควรดูทันที: ระดับ **วิกฤต**, ไฟล์ web shell ถูกสร้างในโฟลเดอร์เว็บ, `web.config` ถูกแก้ และเหตุการณ์ที่เชื่อมการโจมตีกับไฟล์ใหม่
 
@@ -136,8 +142,8 @@ First login (you must change this password right away):
 ```powershell
 $app = 'C:\Sentinel'
 Stop-ScheduledTask 'Sentinel Server'
-Expand-Archive "$env:USERPROFILE\Downloads\Sentinel-Web-0.5.2.zip" C:\sentinel-new
-robocopy C:\sentinel-new\Sentinel-Web-0.5.2 $app /E
+Expand-Archive "$env:USERPROFILE\Downloads\Sentinel-Web-0.6.0.zip" C:\sentinel-new
+robocopy C:\sentinel-new\Sentinel-Web-0.6.0 $app /E
 cd $app
 ```
 

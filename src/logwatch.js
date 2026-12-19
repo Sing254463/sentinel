@@ -78,7 +78,7 @@ export function parseW3c(line, fields) {
 
 /* ---------- วิเคราะห์หนึ่งบรรทัด ---------- */
 function handleRecord(r, source) {
-  store.bumpTraffic(r.ts);
+  store.bumpTraffic(r.ts, store.customerOf(source));
   const headers = { 'user-agent': r.ua, referer: r.referer };
   if (r.host) headers.host = r.host;
   const base = { ip: r.ip, ts: r.ts, method: r.method, host: r.host || undefined, path: r.path, query: r.query, ua: r.ua, headers, status: r.status, source, action: 'logged' };

@@ -54,9 +54,12 @@ const DEFAULTS = {
     telegram: { botToken: '', chatId: '', minSeverity: '' },
     line: { channelAccessToken: '', to: '', minSeverity: '' },
     webhook: { url: '', minSeverity: '' },
+    // แจ้งเตือนแยกต่อลูกค้า: [{ name, only, office365: { to }, line: { to }, … }] — ช่องที่เว้นว่างใช้ค่าเดียวกับช่องทางกลางด้านบน
+    // only = true -> ส่งเฉพาะช่องทางของลูกค้ารายนี้ ไม่ส่งเข้าช่องทางกลาง
+    customers: [],
   },
   logWatch: { files: [] },
-  storage: { dbPath: 'data/sentinel.db', retentionDays: 30, auditRetentionDays: 365 },
+  storage: { dbPath: 'data/sentinel.db', retentionDays: 90, auditRetentionDays: 365 },
   simulation: { allowSpoofedIpFromLoopback: true },
   // publicUrl = ที่อยู่ที่ agent บน server ลูกค้าใช้ติดต่อกลับมา เช่น https://sentinel.example.com:9100 (ใช้สร้างคำสั่งติดตั้ง)
   collector: { enabled: false, host: '0.0.0.0', port: 9100, publicUrl: '' },

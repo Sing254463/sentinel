@@ -62,7 +62,7 @@
   },
   "storage": {
     "dbPath": "data/sentinel.db",
-    "retentionDays": 30,
+    "retentionDays": 90,
     "auditRetentionDays": 365
   },
   "simulation": {

@@ -493,6 +493,33 @@ body:not(.can-scan) [data-del-scan], body:not(.can-scan) [data-recheck], body:no
 body:not(.can-scan) #session-stop,
 body:not(.can-exploit) #exploit-card,
 body:not(.can-settings) #alerts-card, body:not(.can-settings) #test-alert, body:not(.can-settings) [data-unwatch], body:not(.can-settings) #vuln-watch-add { display: none !important; }
+/* ผู้ใช้ที่จำกัดลูกค้า: ซ่อนส่วนที่เป็นของทั้งระบบ */
+body.scoped #blocks-card, body.scoped #collector-toggle, body.scoped #session-start { display: none !important; }
 .mode:disabled { cursor: default; opacity: 1; }
 .plain-agent { margin: 0 0 12px; }
 .plain-agent summary { cursor: pointer; }
+
+/* ---------- ลูกค้า ---------- */
+.cust-sel { max-width: 220px; padding: 5px 10px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); text-overflow: ellipsis; }
+.cust-sel.on { border-color: var(--accent); font-weight: 600; }
+.cust-pick { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; font-size: 13px; }
+.cust-pick label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+.cust-list { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px 14px; max-height: 180px; overflow: auto; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; }
+.cust-list[hidden] { display: none; }
+.inline-form .cust-pick input { flex: none; min-width: 0; }
+.user-add-scope { flex-basis: 100%; }
+.user-add-scope[hidden] { display: none; }
+.scope-btn { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+.alert-who { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-bottom: 10px; font-size: 13px; }
+.alert-who select { padding: 5px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); max-width: 280px; }
+.alert-who label { display: inline-flex; gap: 6px; align-items: center; }
+
+/* ---------- มีอะไรใหม่ ---------- */
+.whatsnew { width: min(520px, calc(100vw - 32px)); max-height: 85vh; padding: 22px 24px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--ink); box-shadow: var(--shadow); }
+.whatsnew::backdrop { background: rgb(0 0 0 / 45%); }
+.whatsnew h2 { margin: 0 0 14px; font-size: 18px; }
+.whatsnew ul { list-style: none; margin: 0 0 18px; padding: 0; display: grid; gap: 12px; }
+.whatsnew li b { display: block; font-size: 14px; }
+.whatsnew li span { color: var(--ink-2); font-size: 13px; }
+.whatsnew form { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.link-btn { border: 0; background: none; padding: 0; color: var(--accent); cursor: pointer; text-decoration: underline; }
