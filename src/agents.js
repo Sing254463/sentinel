@@ -23,7 +23,7 @@ function save() {
  * customer มาจาก API key (ไม่ใช่จากที่ agent บอกเอง) — ชื่อที่แสดงจึงเป็น "ลูกค้า/ชื่อเครื่อง"
  * ทำให้เครื่องชื่อซ้ำกันของคนละลูกค้าไม่ปนกัน และลูกค้ารายหนึ่งปลอมเป็นเครื่องของอีกรายไม่ได้
  */
-export function touchAgent(agent, remoteIp, { lines = 0, status, customer = '' } = {}) {
+export function touchAgent(agent, remoteIp, { lines = 0, status, customer = '', software } = {}) {
   const base = String(agent?.name || remoteIp || 'unknown').replace(/\//g, '-').slice(0, 60);
   const name = customer ? `${customer}/${base}` : base;
   const now = Date.now();
@@ -37,6 +37,7 @@ export function touchAgent(agent, remoteIp, { lines = 0, status, customer = '' }
     fim: agent?.fim != null ? String(agent.fim).slice(0, 300) : prev?.fim,
     fimFiles: agent?.fimFiles != null ? Number(agent.fimFiles) || 0 : prev?.fimFiles,
     eventLog: agent?.eventLog != null ? Boolean(agent.eventLog) : prev?.eventLog,
+    software: software || prev?.software, // รุ่น Node.js / .NET / Windows (agent 1.6+) — คัดแล้วใน inventory.cleanSoftware
     ip: remoteIp,
     firstSeen: prev?.firstSeen || now,
     lastSeen: now,

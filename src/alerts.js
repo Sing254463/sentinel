@@ -222,9 +222,10 @@ function formatEvent(ev) {
     `${SEV_ICON[ev.severity] || '⚠️'} Sentinel: ตรวจพบ ${labelOf(ev.type)} (ระดับ${SEV_TH[ev.severity] || ev.severity})`,
     ...kevLine(ev),
     ...(ev.ip && ev.ip !== '-' ? [`IP: ${ev.ip}`] : []),
-    ...(ev.evidence && (!ev.path || ev.type === 'compromise_chain') ? [`รายละเอียด: ${String(ev.evidence).slice(0, 400)}`] : []),
+    ...(ev.evidence && (!ev.path || ev.type === 'compromise_chain') ? [`รายละเอียด: ${String(ev.evidence).slice(0, ev.type === 'vulnerable_software' ? 1400 : 400)}`] : []),
     ...(req ? [`คำขอ: ${req}`] : []),
-    `การตอบสนอง: ${ACTION_TH[ev.action] || ev.action || '-'}`,
+    // ซอฟต์แวร์ที่ต้องอัปเดตไม่ใช่การโจมตี — "ไม่ได้บล็อก" จะทำให้เข้าใจผิด
+    ...(ev.type === 'vulnerable_software' ? [] : [`การตอบสนอง: ${ACTION_TH[ev.action] || ev.action || '-'}`]),
     ...(ev.customer ? [`ลูกค้า: ${ev.customer}`] : []),
     `แหล่งข้อมูล: ${ev.source || '-'}`,
     `เวลา: ${new Date(ev.ts).toLocaleString('th-TH')}`,

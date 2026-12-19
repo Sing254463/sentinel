@@ -15,6 +15,7 @@ import { configuredChannels, testAlert, alertSettings, saveAlertSettings, alertC
 import { trapList } from './honeypot.js';
 import { collectorStatus, setCollectorEnabled } from './collector.js';
 import { listAgents, removeAgent } from './agents.js';
+import { evaluate, evaluateNode } from './inventory.js';
 import { checkSite, parseZapReport, saveScan, listScans, getScan, deleteScan, KB } from './scans.js';
 import { startSession, stopSession, sessionStatus } from './session.js';
 import { renderScanReport } from './report.js';
@@ -202,7 +203,7 @@ bus.on('event', (e) => broadcast('event', withKev(e)));
 bus.on('block', (b) => broadcast('block', b));
 bus.on('unblock', (b) => broadcast('unblock', b));
 bus.on('config', (c) => broadcast('config', c));
-bus.on('agent', (a) => broadcast('agent', a));
+bus.on('agent', ({ kind, agent: { software, ...agent } }) => broadcast('agent', { kind, agent }));
 bus.on('session', (st) => broadcast('session', st));
 bus.on('vulnfeed', (v) => broadcast('vulnfeed', v));
 bus.on('sigfeed', (s) => broadcast('sigfeed', s));
@@ -386,6 +387,8 @@ async function route(req, res) {
       autoBlockScore: config.detection.autoBlockScore,
       autoBlockMinutes: config.detection.autoBlockMinutes,
       retentionDays: config.storage.retentionDays,
+      // Node.js ที่รัน Sentinel เอง (แอป desktop มากับ Electron ซึ่งแก้ช่องโหว่แยกจากเลขรุ่น Node — เปลี่ยนเองไม่ได้)
+      node: process.versions.electron ? null : evaluateNode(process.versions.node),
       ...runtime,
     });
   }
@@ -468,7 +471,9 @@ async function route(req, res) {
     ...collectorStatus(),
     sharedKey: sharedKeyEnabled(),
     apiKey: !scoped && auth.can(user, 'agents') && sharedKeyEnabled() ? config.ingest.apiKey : '',
-    agents: listAgents().filter((a) => auth.inScope(user, a.customer)),
+    agents: listAgents()
+      .filter((a) => auth.inScope(user, a.customer))
+      .map(({ software, ...a }) => ({ ...a, software: software && { off: software.off, at: software.at, items: config.inventory?.enabled === false ? [] : evaluate(software) } })),
   });
   if (p === '/api/collector' && req.method === 'GET') return json(res, 200, collectorView());
   if (p === '/api/collector' && req.method === 'POST') {

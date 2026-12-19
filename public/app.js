@@ -567,6 +567,7 @@ function renderInfo() {
     ['ไฟล์ log ที่เฝ้าดู', i.logFiles.length ? i.logFiles.map((f) => `<span class="mono">${esc(f)}</span>`).join('<br>') : '<span class="muted">ไม่มี</span>'],
     ['ทำงานมาแล้ว', ago(i.startedAt).replace('ที่แล้ว', '')],
     keep,
+    ...(i.node ? [['Node.js ของ Sentinel', `<span class="mono">${esc(i.node.version)}</span> · ${['ok', 'unknown'].includes(i.node.state) ? SW_STATE[i.node.state] : `<b class="status-off">${SW_STATE[i.node.state]}</b> — มีช่องโหว่ที่แก้แล้ว ${fmtN(i.node.total)} รายการ → ติดตั้ง ${esc(i.node.fix)} จาก nodejs.org แล้วเริ่ม Sentinel ใหม่`}`]] : []),
     ['รูปแบบ', webInfo],
   ];
   $('#info').innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
@@ -1334,8 +1335,8 @@ function renderCollector() {
           ถ้า Windows ขึ้น "Windows protected your PC" ให้กด <b>Run anyway</b> (ถ้าไม่เห็นปุ่ม ให้กด <b>More info</b> ก่อน · ไฟล์ยังไม่ได้เซ็นด้วยใบรับรอง)</span></li>
       <li><span class="s-title">หรือรันจาก PowerShell / Command Prompt (แบบ Administrator) ในโฟลเดอร์ที่วางไฟล์</span>
         <span class="s-note">ทดสอบอย่างเดียว / ติดตั้ง / ถอนการติดตั้ง (<span class="mono">-Uninstall</span>)<br>
-          นอกจาก log แล้ว agent จะ<b>เฝ้าไฟล์ในโฟลเดอร์เว็บ</b> (จับ web shell / web.config ถูกแก้) และ<b>อ่าน Windows Event Log ที่สำคัญ</b> ให้ด้วย —
-          ถ้าหาโฟลเดอร์เว็บเองไม่เจอ ให้เพิ่ม <span class="mono">-WebRoot "D:\\sites\\myweb"</span> · ปิดได้ด้วย <span class="mono">-NoFim</span> / <span class="mono">-NoEventLog</span></span>
+          นอกจาก log แล้ว agent จะ<b>เฝ้าไฟล์ในโฟลเดอร์เว็บ</b> (จับ web shell / web.config ถูกแก้) <b>อ่าน Windows Event Log ที่สำคัญ</b> และ<b>รายงานรุ่นของ Windows, .NET และ Node.js</b> ให้ด้วย (แจ้งลูกค้าก่อนติดตั้ง) —
+          ถ้าหาโฟลเดอร์เว็บเองไม่เจอ ให้เพิ่ม <span class="mono">-WebRoot "D:\\sites\\myweb"</span> · ปิดได้ด้วย <span class="mono">-NoFim</span> / <span class="mono">-NoEventLog</span> / <span class="mono">-NoInventory</span></span>
         <div>${copyCmd(shortCmd('sentinel-agent.exe', '-Test'))}${copyCmd(shortCmd('sentinel-agent.exe', '-Install'))}</div></li>
     </ol>
     <details class="plain-agent"><summary class="hint">ใช้ไฟล์เปล่า (ไม่มี key) — เช่น เก็บไว้ใน repo ของเว็บให้ deploy ไปพร้อมกัน</summary>
@@ -1360,13 +1361,55 @@ function renderCollector() {
 
 // สถานะการเฝ้าไฟล์ (FIM) และ Windows Event Log ของ agent รุ่น 1.2 ขึ้นไป
 function agentFeatures(a) {
-  if (a.fim == null && a.eventLog == null) return '<div class="hint">รุ่นเก่า: อ่าน log ของ IIS อย่างเดียว — รัน -Install ซ้ำด้วยไฟล์ใหม่เพื่อเฝ้าไฟล์และ Event Log</div>';
+  if (a.fim == null && a.eventLog == null && !a.software) return '<div class="hint">รุ่นเก่า: อ่าน log ของ IIS อย่างเดียว — รัน -Install ซ้ำด้วยไฟล์ใหม่เพื่อเฝ้าไฟล์และ Event Log</div>';
   const fim =
-    a.fim === 'off' ? '<span class="chip">เฝ้าไฟล์: ปิด</span>'
+    a.fim == null ? '' : a.fim === 'off' ? '<span class="chip">เฝ้าไฟล์: ปิด</span>'
     : a.fim === 'not-found' ? '<span class="chip" title="ระบุ -WebRoot ตอนติดตั้ง">เฝ้าไฟล์: ไม่พบโฟลเดอร์เว็บ</span>'
     : `<span class="chip" title="${esc(a.fim)}">เฝ้าไฟล์ ${a.fimFiles != null ? fmtN(a.fimFiles) + ' ไฟล์' : ''}</span>`;
-  const evt = `<span class="chip">Event Log: ${a.eventLog ? 'เปิด' : 'ปิด'}</span>`;
-  return `<div class="chips" style="margin-top:4px">${fim}${evt}</div>`;
+  const evt = a.eventLog == null ? '' : `<span class="chip">Event Log: ${a.eventLog ? 'เปิด' : 'ปิด'}</span>`;
+  return `<div class="chips" style="margin-top:4px">${fim}${evt}${softwareChips(a)}</div>`;
+}
+
+/* ---------- รุ่นซอฟต์แวร์บน server (agent 1.6 ขึ้นไป) ---------- */
+const SW_STATE = { critical: 'ต้องอัปเดตทันที', high: 'ควรอัปเดต', medium: 'มีอัปเดต', low: 'มีอัปเดต', ok: 'ไม่พบช่องโหว่', unknown: 'ตรวจไม่ได้' };
+const swName = (s) => `${s.name}${s.kind === 'windows' ? '' : ` ${s.version}`}`;
+function softwareChips(a) {
+  const sw = a.software;
+  if (!sw) return '<span class="chip" title="ดาวน์โหลด agent 1.6 ขึ้นไปจากหน้านี้ แล้วติดตั้งทับ">รุ่นซอฟต์แวร์: ต้องใช้ agent 1.6</span>';
+  if (sw.off) return '<span class="chip">รุ่นซอฟต์แวร์: ปิด</span>';
+  const open = (cls, text) => `<button type="button" class="chip sw ${cls}" data-software="${esc(a.name)}" title="ดูรุ่นซอฟต์แวร์ทั้งหมดของเครื่องนี้">${text}</button>`;
+  const crit = sw.items.filter((s) => s.state === 'critical');
+  const rest = sw.items.filter((s) => ['high', 'medium', 'low'].includes(s.state));
+  return (
+    crit.map((s) => open('critical', `🚨 ${esc(swName(s))}`)).join('') +
+    (rest.length ? open('high', `⚠ ควรอัปเดต ${rest.length} รายการ`) : '') +
+    (crit.length || rest.length ? '' : open('', sw.items.length && sw.items.every((s) => s.state === 'unknown') ? 'รุ่นซอฟต์แวร์: ยังตรวจไม่ได้' : '✓ รุ่นซอฟต์แวร์'))
+  );
+}
+const eolText = (s) => (s.ended ? `<b class="status-off">หมดการสนับสนุนแล้ว (${esc(s.eol)})</b> — ไม่มีแพตช์ความปลอดภัยใหม่` : s.ending ? `จะหมดการสนับสนุน ${esc(s.eol)} — วางแผนเปลี่ยนรุ่น` : '');
+function softwareRow(s) {
+  const bad = !['ok', 'unknown'].includes(s.state);
+  return `<div class="sw-item ${esc(s.state)}">
+    <div class="sw-head"><b>${esc(s.name)}</b> <span class="mono">${esc(s.version)}</span>${s.running ? ' <span class="chip">กำลังทำงาน</span>' : ''}<span class="spacer"></span><span class="sw-state">${SW_STATE[s.state]}</span></div>
+    ${bad && s.total ? `<div>ช่องโหว่ที่ยังไม่ได้แก้${s.kind === 'windows' || s.kind === 'netfx' ? 'อย่างน้อย' : ''} ${fmtN(s.total)} รายการ${s.exploited.length ? ` · <b class="status-off">ถูกโจมตีจริงแล้ว ${fmtN(s.exploited.length)}</b>` : ''}</div>
+      <div class="chips">${s.top.map((c) => `<a class="chip mono" href="https://nvd.nist.gov/vuln/detail/${encodeURIComponent(c.id)}" target="_blank" rel="noopener noreferrer">${c.exploited ? '🔥 ' : ''}${esc(c.id)} · ${esc(SEV_TH[c.sev] || c.sev)}</a>`).join('')}</div>` : ''}
+    ${eolText(s) ? `<div>${eolText(s)}</div>` : ''}
+    ${bad && s.fix ? `<div>→ อัปเดตเป็น <b>${esc(s.fix)}</b></div>` : ''}
+    ${s.state === 'unknown' ? '<div class="hint">ยังไม่มีข้อมูลของรุ่นนี้ หรือ Sentinel ยังโหลดรายการช่องโหว่ไม่สำเร็จ</div>' : ''}
+    ${(s.paths || []).map((p) => `<div class="hint mono">${esc(p)}</div>`).join('')}
+  </div>`;
+}
+function openSoftware(name) {
+  const a = collector?.agents.find((x) => x.name === name);
+  if (!a?.software) return;
+  $('#d-title').textContent = `รุ่นซอฟต์แวร์ — ${a.name}`;
+  $('#d-body').innerHTML = `
+    <div class="hint">agent รายงานเมื่อ ${ago(a.software.at)} (อ่านเลขรุ่นชั่วโมงละครั้ง)</div>
+    ${a.software.items.map(softwareRow).join('') || '<div class="hint">ไม่พบซอฟต์แวร์ที่ตรวจได้</div>'}
+    <div class="callout">ตรวจเฉพาะ Windows, .NET, .NET Framework และ Node.js — <b>ไม่รวม</b>ไลบรารีของเว็บ (เช่น Next.js, NuGet) และโปรแกรมที่รวม .NET ไว้ในตัว (self-contained) · Sentinel ไม่อัปเดตเครื่องให้ นัดเวลากับลูกค้าก่อนอัปเดต</div>`;
+  $('#drawer').classList.add('open');
+  $('#drawer').setAttribute('aria-hidden', 'false');
+  $('#scrim').hidden = false;
 }
 
 $('#collector-toggle').addEventListener('click', async () => {
@@ -1377,6 +1420,8 @@ $('#collector-toggle').addEventListener('click', async () => {
 });
 
 $('#agents-body').addEventListener('click', async (e) => {
+  const sw = e.target.closest('[data-software]');
+  if (sw) return openSoftware(sw.dataset.software);
   if (e.target.closest('[data-agent-dl]')) {
     try {
       await downloadAgent({ key: collector.apiKey, customer: '' });
@@ -1425,7 +1470,7 @@ function scheduleOverview() {
 
 /* ---------- drawer ---------- */
 // เหตุการณ์ระดับเครื่องจาก agent (ไฟล์/Event Log) — ไม่ใช่คำขอ HTTP
-const HOST_EVENT = (e) => !e.path && /^(?:web_|webshell_|win_)/.test(e.type);
+const HOST_EVENT = (e) => !e.path && /^(?:web_|webshell_|win_|vulnerable_software)/.test(e.type);
 function prettyJson(s) {
   try {
     return JSON.stringify(JSON.parse(s), null, 2);
@@ -2456,8 +2501,8 @@ const cardOf = (sel) => () => $(sel)?.closest('.card');
 const TOUR = [
   { el: () => $('#live'), title: 'สถานะการเชื่อมต่อ', text: '"สด" = หน้านี้รับเหตุการณ์ใหม่ทันทีโดยไม่ต้องกดรีเฟรช ถ้าขึ้น "ขาดการเชื่อมต่อ" แปลว่าติดต่อ Sentinel ไม่ได้' },
   { el: () => $('#mode'), title: 'โหมดการทำงาน', text: () => `"บล็อกอัตโนมัติ" ตัดคำขออันตรายทิ้ง · "เฝ้าดูอย่างเดียว" บันทึกและแจ้งเตือนเฉย ๆ${can('defend') ? ' คลิกเพื่อสลับ' : ''} · มีผลเฉพาะเว็บที่วางหลังตัวดักจับของ Sentinel ไม่ใช่ server ที่ใช้ agent` },
-  { el: () => $('#customer'), fresh: true, title: 'เลือกดูทีละลูกค้า', text: 'เลือกแล้วตัวเลข กราฟ ประวัติ และไฟล์ CSV จะเหลือเฉพาะลูกค้ารายนั้น · การแจ้งเตือนที่กระดิ่งยังขึ้นของทุกรายที่คุณดูแล' },
-  { el: () => $('#range'), fresh: true, title: 'ช่วงเวลา', text: 'ดูย้อนหลังได้ตั้งแต่ 1 ชั่วโมงถึง 90 วัน มีผลกับทั้งหน้า' },
+  { el: () => $('#customer'), title: 'เลือกดูทีละลูกค้า', text: 'เลือกแล้วตัวเลข กราฟ ประวัติ และไฟล์ CSV จะเหลือเฉพาะลูกค้ารายนั้น · การแจ้งเตือนที่กระดิ่งยังขึ้นของทุกรายที่คุณดูแล' },
+  { el: () => $('#range'), title: 'ช่วงเวลา', text: 'ดูย้อนหลังได้ตั้งแต่ 1 ชั่วโมงถึง 90 วัน มีผลกับทั้งหน้า' },
   { el: () => $('#bell'), title: 'กระดิ่งแจ้งเตือน', text: 'เหตุการณ์ระดับสูงขึ้นไป ตัวเลขสีแดงคือจำนวนที่ยังไม่ได้อ่าน · ปุ่มลำโพงข้าง ๆ เปิดเสียงเตือน' },
   { el: () => $('#kpis'), title: 'ตัวเลขสรุป', text: 'ภาพรวมของช่วงเวลาที่เลือก ดู "ระดับสูง / วิกฤต" ก่อน เพราะเป็นเรื่องที่ควรเข้าไปตรวจ' },
   { el: cardOf('#timeline'), title: 'ไทม์ไลน์การโจมตี', text: 'โดนโจมตีช่วงไหนมากน้อยแค่ไหน สีบอกความรุนแรง · ชี้ที่แท่งเพื่อดูจำนวน' },
@@ -2468,12 +2513,12 @@ const TOUR = [
   { el: cardOf('#feed'), title: 'ประวัติการโจมตี', text: 'ทุกเหตุการณ์ที่ตรวจพบ คลิกแถวเพื่อดูหลักฐานและวิธีป้องกัน · กรอง ค้นหา และส่งออก CSV ได้' },
   { el: () => $('#blocks-card'), title: 'IP ที่ถูกบล็อก', text: 'รายการ IP ที่ถูกบล็อกอยู่ทั้งแบบอัตโนมัติและบล็อกเอง · มีผลเฉพาะเว็บที่วางหลังตัวดักจับของ Sentinel' },
   { el: cardOf('#info'), title: 'สถานะระบบ', text: () => (scoped() ? 'ลูกค้าที่คุณดูแล ระยะเวลาที่เก็บประวัติ และเลขรุ่น' : 'Sentinel ตั้งค่าไว้อย่างไร แจ้งเตือนทางไหน เก็บประวัติกี่วัน และเป็นรุ่นอะไร') },
-  { el: () => $('#alerts-card'), fresh: true, title: 'ตั้งค่าการแจ้งเตือน', text: 'ส่งเข้าอีเมล Office 365, Discord, Telegram, LINE หรือ webhook · เมื่อมีลูกค้าแล้ว เลือกที่ "ช่องทางของ" เพื่อส่งของแต่ละรายไปคนละที่' },
-  { el: () => $('#users-card'), fresh: true, title: 'ผู้ใช้และสิทธิ์', text: 'เพิ่มคนในทีม เลือกบทบาท และกำหนดที่ "ลูกค้าที่ดูแล" ว่าใครเห็นลูกค้ารายไหน' },
+  { el: () => $('#alerts-card'), title: 'ตั้งค่าการแจ้งเตือน', text: 'ส่งเข้าอีเมล Office 365, Discord, Telegram, LINE หรือ webhook · เมื่อมีลูกค้าแล้ว เลือกที่ "ช่องทางของ" เพื่อส่งของแต่ละรายไปคนละที่' },
+  { el: () => $('#users-card'), title: 'ผู้ใช้และสิทธิ์', text: 'เพิ่มคนในทีม เลือกบทบาท และกำหนดที่ "ลูกค้าที่ดูแล" ว่าใครเห็นลูกค้ารายไหน' },
   { el: () => $('#audit-card'), title: 'บันทึกการใช้งาน', text: 'ใครทำอะไร เมื่อไร เช่น login บล็อก IP หรือแก้การตั้งค่า' },
   { el: () => $('#scan-card'), title: 'ตรวจความปลอดภัยเว็บ', text: () => (can('scan') ? 'ใส่ URL แล้วกด "ตรวจ" เพื่อดูว่าเว็บขาดการป้องกันอะไร เปิดหน้าเว็บตามปกติ ไม่ได้โจมตี' : 'ผลตรวจว่าเว็บขาดการป้องกันอะไร และวิธีแก้') },
   { el: () => $('#exploit-card'), title: 'ยิงทดสอบช่องโหว่', text: 'ยิงโจมตีจริงเพื่อพิสูจน์ว่าเจาะได้ไหม ใช้กับเครื่องทดสอบที่ได้รับอนุญาตเท่านั้น · ปิดไว้เป็นค่าเริ่มต้น' },
-  { el: () => $('#agents-card'), title: 'เชื่อมต่อ Server (Agent)', text: () => (can('agents') ? 'เพิ่ม server ลูกค้าที่นี่: สร้าง API key ของลูกค้า → ดาวน์โหลด agent → ดับเบิลคลิกบน server · ตารางบอกว่าเครื่องไหนออนไลน์อยู่' : 'server ที่ส่งข้อมูลเข้ามา และเครื่องไหนขาดการติดต่อ') },
+  { el: () => $('#agents-card'), fresh: true, title: 'เชื่อมต่อ Server (Agent)', text: () => (can('agents') ? 'เพิ่ม server ลูกค้าที่นี่: สร้าง API key ของลูกค้า → ดาวน์โหลด agent → ดับเบิลคลิกบน server · ตารางบอกว่าเครื่องไหนออนไลน์ และซอฟต์แวร์ไหนบนเครื่องต้องอัปเดต' : 'server ที่ส่งข้อมูลเข้ามา เครื่องไหนขาดการติดต่อ และซอฟต์แวร์ไหนต้องอัปเดต') },
   { el: () => $('#user-menu'), title: 'บัญชีของคุณ', text: 'เปลี่ยนรหัสผ่านและออกจากระบบ' },
   { el: () => $('#tour-open'), title: 'ดูทัวร์นี้อีกครั้ง', text: 'กดปุ่มนี้ได้ทุกเมื่อ' },
 ];

@@ -536,3 +536,18 @@ body.scoped #blocks-card, body.scoped #collector-toggle, body.scoped #session-st
 .tour-top .spacer { flex: 1; }
 .tour-act { justify-content: space-between; }
 .tour-new { font-size: 11.5px; font-weight: 600; padding: 0 8px; border-radius: 999px; background: var(--accent); color: #fff; }
+
+/* ---------- รุ่นซอฟต์แวร์บน server ---------- */
+.chip.sw { cursor: pointer; font: inherit; font-size: 12px; color: var(--ink); }
+.chip.sw:hover { border-color: var(--accent); }
+.chip.sw.critical { border-color: var(--sev-critical); background: color-mix(in srgb, var(--sev-critical) 14%, transparent); font-weight: 600; }
+.chip.sw.high { border-color: var(--sev-high); background: color-mix(in srgb, var(--sev-high) 14%, transparent); }
+.sw-item { display: grid; gap: 6px; padding: 12px 14px; border: 1px solid var(--border); border-left: 4px solid var(--sev-low); border-radius: 10px; font-size: 13px; }
+.sw-item.critical { border-left-color: var(--sev-critical); }
+.sw-item.high { border-left-color: var(--sev-high); }
+.sw-item.medium, .sw-item.low { border-left-color: var(--sev-medium); }
+.sw-item.ok { border-left-color: var(--good); }
+.sw-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 14px; }
+.sw-head .spacer { flex: 1; }
+.sw-state { font-size: 12px; font-weight: 600; }
+.sw-item .hint.mono { overflow-wrap: anywhere; }

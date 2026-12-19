@@ -295,6 +295,18 @@ export const DEFENSE = {
     ],
     refs: ['https://attack.mitre.org/techniques/T1505/003/', 'https://www.cisa.gov/news-events/cybersecurity-advisories/aa20-205a'],
   },
+  vulnerable_software: {
+    label: 'ซอฟต์แวร์บน server มีช่องโหว่ร้ายแรง',
+    what: 'รุ่นของ Node.js, .NET หรือ Windows ที่ agent รายงานมา ตรงกับช่องโหว่ระดับวิกฤตหรือที่ยืนยันแล้วว่าถูกโจมตีจริง — เป็นการแจ้งว่าต้องอัปเดต ไม่ใช่การโจมตีที่เกิดขึ้นแล้ว',
+    impact: 'ผู้โจมตีอาจเจาะ server ผ่านช่องโหว่นี้ได้ แม้โค้ดของเว็บจะเขียนดี',
+    defend: [
+      'อัปเดตเป็นรุ่นที่ระบุในรายละเอียด แล้วเริ่มเว็บ / รีสตาร์ตเครื่องใหม่ — ลงรุ่นใหม่อย่างเดียวแต่ไม่เริ่มใหม่ เว็บยังใช้รุ่นเดิมอยู่',
+      'Node.js: ติดตั้งรุ่นล่าสุดของสายเดิมทับ (ไม่ต้องเปลี่ยนสายถ้ายังได้รับการสนับสนุน)',
+      'Windows / .NET Framework: ติดตั้งผ่าน Windows Update แล้วรีสตาร์ต',
+      'ทดสอบบนเครื่อง staging และนัดเวลากับลูกค้าก่อน',
+    ],
+    refs: ['https://nodejs.org/en/blog/vulnerability', 'https://dotnet.microsoft.com/platform/support/policy', 'https://msrc.microsoft.com/update-guide'],
+  },
   web_config_change: {
     label: 'web.config / DLL บนเว็บถูกแก้',
     what: 'ไฟล์ตั้งค่าของเว็บ (web.config) หรือ DLL ในโฟลเดอร์ bin ถูกสร้าง/แก้นอกรอบ deploy',

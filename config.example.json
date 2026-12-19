@@ -91,6 +91,10 @@
     "refreshHours": 6,
     "maxPerRun": 12
   },
+  "inventory": {
+    "enabled": true,
+    "refreshHours": 12
+  },
   "exploit": {
     "enabled": false,
     "nucleiPath": "",

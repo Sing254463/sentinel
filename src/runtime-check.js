@@ -12,6 +12,6 @@ export function unsafeRuntime(version = process.versions.node) {
   if (!bad) return '';
   return (
     `Node.js ${version} มีช่องโหว่ร้ายแรง CVE-2026-143945 (ถูกเจาะได้โดยไม่ต้อง login) — Sentinel ไม่เปิดทำงานบนรุ่นนี้\n` +
-    '    วิธีแก้: ติดตั้ง Node.js 26.15.1 ขึ้นไป (หรือสาย 24) จาก https://nodejs.org แล้วเปิด Sentinel ใหม่ — ข้อมูลเดิมไม่หาย'
+    '    วิธีแก้: ติดตั้ง Node.js 26.15.1 ขึ้นไป (หรือ 24.x รุ่นล่าสุด) จาก https://nodejs.org แล้วเปิด Sentinel ใหม่ — ข้อมูลเดิมไม่หาย'
   );
 }

@@ -9,6 +9,7 @@ import { startLogWatch } from './logwatch.js';
 import { startDemoTarget } from './demo-target.js';
 import { startKevUpdates } from './kev.js';
 import { startVulnFeed } from './vulnfeed.js';
+import { startInventory } from './inventory.js';
 import { startExploit } from './exploit.js';
 import { serverMode, ensureAdmin, pruneAuth } from './auth.js';
 import { dashboardTls } from './tls.js';
@@ -109,6 +110,7 @@ export async function startSentinel() {
   watchNodejs(); // ก่อนโหลดข่าวช่องโหว่รอบแรก
   startKevUpdates(); // ทำงานเบื้องหลัง ไม่รอ — ออฟไลน์ก็เปิดระบบได้ปกติ
   startVulnFeed(); // ข่าวช่องโหว่ใหม่ (NVD / KEV / GitHub / RSS) + ดึงลายเซ็นตรวจจับมาอัปเดตตัวตรวจจับ — เบื้องหลังเช่นกัน
+  startInventory(); // รุ่นซอฟต์แวร์บน server ลูกค้า เทียบกับช่องโหว่ที่แก้แล้ว
   startExploit(); // ตรวจหา nuclei ไว้ล่วงหน้า (เฉพาะเมื่อเปิด exploit.enabled)
   await startCollector(); // เปิดเฉพาะเมื่อ collector.enabled = true (พอร์ตชนจะไม่ทำให้ระบบหลักล้ม)
   keepNinetyDays();

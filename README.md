@@ -396,6 +396,14 @@ Sentinel ดาวน์โหลด [CISA Known Exploited Vulnerabilities](http
 
 > agent ต้องรันเป็น SYSTEM (ค่าเริ่มต้นของ `-Install`) ถึงจะอ่าน Security log ได้ · ข้อจำกัด: ไม่จับ web shell ที่เป็นไฟล์ `.js` ของ Next.js เพราะแยกจากการ deploy ปกติไม่ได้
 
+### agent 1.6: รุ่นซอฟต์แวร์บน server
+
+ชั่วโมงละครั้ง agent อ่านเลขรุ่นของ **Windows, .NET Framework, .NET / ASP.NET Core และ Node.js** (รวมที่ติดตั้งผ่าน nvm และตัวที่กำลังทำงาน) แล้ว Sentinel เทียบกับรายการช่องโหว่จาก Node.js, NVD และ Microsoft
+- ดูได้ที่การ์ด "เชื่อมต่อ Server (Agent)" → คลิกป้ายรุ่นซอฟต์แวร์ของเครื่องนั้น
+- แจ้งเตือนเฉพาะ Node.js / .NET ระดับ**วิกฤต** หรือช่องโหว่ที่**ถูกโจมตีจริงแล้ว** · Windows มีช่องโหว่ระดับวิกฤตทุกเดือน จึงแจ้งเฉพาะตัวที่ถูกโจมตีจริง
+- ไม่ตรวจไลบรารีของเว็บ (Next.js, NuGet) และโปรแกรม .NET แบบ self-contained · ไม่อัปเดตเครื่องให้
+- ไม่ต้องการให้เก็บ: ติดตั้งด้วย `-NoInventory` · ปิดทั้งระบบ: `inventory.enabled: false` ใน config.json
+
 ## ติดตั้ง Sentinel บน Windows Server โดยตรง (ทางเลือก)
 
 ### ขั้นที่ 1 — โหมดอ่าน log (แนะนำให้เริ่มจากตรงนี้)
@@ -520,6 +528,8 @@ fetch('http://127.0.0.1:9000/api/ingest', {
 | `src/dashboard.js` | API + สตรีมสด (SSE) + ingest + ตรวจสิทธิ์ตามบทบาท |
 | `src/auth.js` | โหมด server: ผู้ใช้, บทบาท (RBAC), session, จำกัดการเดารหัส, audit log |
 | `src/runtime-check.js` | ไม่ให้เปิดบน Node.js ที่มีช่องโหว่ CVE-2026-143945 |
+| `src/inventory.js` | เทียบรุ่นซอฟต์แวร์บน server ลูกค้ากับช่องโหว่ที่แก้แล้ว + แจ้งเตือน |
+| `src/patchinfo.js` | ดาวน์โหลดรายการช่องโหว่/แพตช์ของ Node.js, .NET และ Windows |
 | `src/whatsnew.js` | หน้าต่าง "มีอะไรใหม่" หลังอัปเดต (แก้ `NOTES` ทุกครั้งที่ออกรุ่น) |
 | `src/apikeys.js` | API key แยกต่อลูกค้า (เก็บแค่ hash) + key กลาง |
 | `src/tls.js` | HTTPS (PEM / PFX, TLS 1.2 ขึ้นไป) ของแดชบอร์ดและ collector |

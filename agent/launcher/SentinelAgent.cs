@@ -9,7 +9,7 @@
 //   sentinel-agent.exe -Test       ทดสอบอย่างเดียว
 //   sentinel-agent.exe -Install    ติดตั้งอย่างเดียว
 //   sentinel-agent.exe -Uninstall  ถอนการติดตั้ง
-//   ตัวเลือกอื่นส่งต่อให้สคริปต์: -Site "ชื่อเว็บ" -WebRoot "D:\sites\x" -LogDir ... -Name ... -NoFim -NoEventLog -Collector ... -ApiKey ...
+//   ตัวเลือกอื่นส่งต่อให้สคริปต์: -Site "ชื่อเว็บ" -WebRoot "D:\sites\x" -LogDir ... -Name ... -NoFim -NoEventLog -NoInventory -Collector ... -ApiKey ...
 //
 // build: npm run build:agent (ใช้ csc.exe ของ .NET Framework 4 ที่มีในตัว Windows)
 using System;
@@ -22,9 +22,9 @@ using System.Text;
 
 [assembly: AssemblyTitle("Sentinel Agent")]
 [assembly: AssemblyProduct("Sentinel")]
-[assembly: AssemblyDescription("Sends IIS logs, file changes and Windows events to Sentinel")]
-[assembly: AssemblyVersion("1.5.0.0")]
-[assembly: AssemblyFileVersion("1.5.0.0")]
+[assembly: AssemblyDescription("Sends IIS logs, file changes, Windows events and software versions to Sentinel")]
+[assembly: AssemblyVersion("1.6.0.0")]
+[assembly: AssemblyFileVersion("1.6.0.0")]
 
 static class SentinelAgent
 {
@@ -80,7 +80,7 @@ static class SentinelAgent
         s_mode = HasArg(args, "-Uninstall") ? "uninstall" : HasArg(args, "-Install") ? "install" : HasArg(args, "-Test") ? "test" : "install";
         s_hasKey = apiKey != "";
 
-        Line("Sentinel Agent 1.5.0", ConsoleColor.Cyan);
+        Line("Sentinel Agent 1.6.0", ConsoleColor.Cyan);
         if (collector != "") Line("Sentinel: " + collector + (customer != "" ? "   (customer: " + customer + ")" : ""));
         Console.WriteLine();
 

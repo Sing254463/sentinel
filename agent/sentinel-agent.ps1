@@ -29,6 +29,8 @@
     deploy ที่เปลี่ยนไฟล์พร้อมกันจำนวนมากจะรวมเป็นรายการเดียว · ปิดได้ด้วย -NoFim
   Windows Event Log: ล็อกอินผิด, สร้าง user, เพิ่ม admin, service/task ใหม่, ล้าง log, PowerShell น่าสงสัย, Defender
     ส่งเฉพาะ event สำคัญ ไม่ส่งทั้ง log · ปิดได้ด้วย -NoEventLog
+  รุ่นซอฟต์แวร์: Windows, .NET, Node.js ที่อยู่บนเครื่อง (อ่านเลขรุ่นอย่างเดียว ชั่วโมงละครั้ง) เพื่อเตือนเมื่อมีช่องโหว่ร้ายแรง
+    ส่งเลขรุ่น, ตำแหน่งไฟล์ node.exe และเลข KB ที่ติดตั้ง · ปิดได้ด้วย -NoInventory
 
   วางไฟล์นี้ไว้ใน repo ของเว็บได้ (เช่น tools\sentinel-agent\) แต่ห้ามวางใน public\
   -Install จะคัดลอกตัวเองไปไว้ที่ C:\ProgramData\SentinelAgent\ แล้วเก็บ config/API key ไว้ที่นั่น
@@ -45,6 +47,7 @@ param(
   [string[]]$WebRoot,
   [switch]$NoFim,
   [switch]$NoEventLog,
+  [switch]$NoInventory,
   [int]$IntervalSec = 5,
   [switch]$FromStart,
   [switch]$Install,
@@ -53,7 +56,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '1.5.0'
+$AgentVersion = '1.6.0'
 
 # ---- ค่าที่ฝังมาจากแดชบอร์ด (ปุ่ม "ดาวน์โหลด agent ที่ตั้งค่าแล้ว") ----
 # ไฟล์ที่มีค่าตรงนี้ = มี API key อยู่ข้างใน: ถือเป็นความลับ ห้ามใส่ใน Git / ห้ามส่งต่อ · ลบทิ้งได้หลัง -Install
@@ -136,6 +139,7 @@ if (-not $Name) { $Name = $env:COMPUTERNAME }
 if (-not $WebRoot -and $saved['WebRoot'] -and -not $siteChanged) { $WebRoot = @($saved['WebRoot']) }
 if (-not $PSBoundParameters.ContainsKey('NoFim')) { $NoFim = [bool]$saved['NoFim'] }
 if (-not $PSBoundParameters.ContainsKey('NoEventLog')) { $NoEventLog = [bool]$saved['NoEventLog'] }
+if (-not $PSBoundParameters.ContainsKey('NoInventory')) { $NoInventory = [bool]$saved['NoInventory'] }
 # รับ -WebRoot "a,b" จาก command line ของ scheduled task ได้ด้วย
 if ($WebRoot) { $WebRoot = @($WebRoot | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
 
@@ -231,6 +235,74 @@ function Send-Json([string]$Path, $Body) {
 
 $AgentInfo = @{ name = $Name; host = $env:COMPUTERNAME; version = $AgentVersion }
 
+# ---------- software versions (read-only) ----------
+# อ่านเลขรุ่นจากข้อมูลในไฟล์ ไม่รันโปรแกรมที่เจอ — agent ทำงานเป็น SYSTEM ถ้ารัน node.exe ที่ใครวางไว้ก็ได้ = ยกสิทธิ์ให้เขา
+function Get-ExeVersion([string]$path) {
+  $i = [Diagnostics.FileVersionInfo]::GetVersionInfo($path)
+  return '{0}.{1}.{2}' -f $i.FileMajorPart, $i.FileMinorPart, $i.FileBuildPart
+}
+
+function Get-NodeInstalls($roots) {
+  $running = @{}
+  foreach ($p in @(Get-Process -Name node -ErrorAction SilentlyContinue)) { try { if ($p.Path) { $running[$p.Path.ToLowerInvariant()] = $p.Path } } catch { } }
+  $globs = @("$env:ProgramFiles\nodejs\node.exe", "${env:ProgramFiles(x86)}\nodejs\node.exe", "$env:ProgramData\nvm\v*\node.exe", "$env:SystemDrive\nvm*\v*\node.exe", "$env:SystemDrive\Users\*\AppData\*\nvm\v*\node.exe")
+  $nvm = [Environment]::GetEnvironmentVariable('NVM_HOME', 'Machine')
+  if ($nvm) { $globs += (Join-Path $nvm 'v*\node.exe') }
+  foreach ($d in ([Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';')) { if ($d -match '^[A-Za-z]:\\') { $globs += ($d.TrimEnd('\') + '\node.exe') } }
+  foreach ($r in @($roots)) { if ($r.Path) { $globs += (Join-Path $r.Path 'node.exe'); $globs += (Join-Path $r.Path 'bin\node.exe') } }
+  $found = @{}
+  foreach ($x in $running.Values) { $found[$x.ToLowerInvariant()] = $x }
+  foreach ($g in $globs) { foreach ($f in @(Get-Item -Path $g -ErrorAction SilentlyContinue)) { $found[$f.FullName.ToLowerInvariant()] = $f.FullName } }
+  $out = @()
+  foreach ($k in ($found.Keys | Sort-Object { -not $running.ContainsKey($_) }, { $_ } | Select-Object -First 30)) {
+    try { $out += @{ version = (Get-ExeVersion $found[$k]); path = $found[$k]; running = $running.ContainsKey($k) } } catch { }
+  }
+  return , $out
+}
+
+function Get-Software($roots) {
+  if ($NoInventory) { return @{ off = $true } }
+  $sw = @{}
+  try {
+    $cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+    $sw.os = @{ name = [string]$cv.ProductName; display = [string]$cv.DisplayVersion; build = [int]$cv.CurrentBuildNumber; ubr = [int]$cv.UBR; server = ([string]$cv.InstallationType -like 'Server*') }
+  } catch { }
+  try {
+    $fx = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full' -ErrorAction Stop
+    # เลขไฟล์ใหม่สุดในโฟลเดอร์ = อัปเดตสะสมล่าสุดของ .NET Framework ที่ติดตั้งแล้ว
+    $max = [version]'0.0'
+    foreach ($dir in @("$env:windir\Microsoft.NET\Framework64\v4.0.30319", "$env:windir\Microsoft.NET\Framework\v4.0.30319")) {
+      if (-not (Test-Path $dir)) { continue }
+      foreach ($f in @(Get-ChildItem $dir -Filter *.dll -ErrorAction SilentlyContinue)) {
+        $i = [Diagnostics.FileVersionInfo]::GetVersionInfo($f.FullName)
+        if ($i.FileMajorPart -eq 4 -and $i.FileMinorPart -gt 0) { $v = New-Object Version $i.FileMajorPart, $i.FileMinorPart, $i.FileBuildPart, $i.FilePrivatePart; if ($v -gt $max) { $max = $v } }
+      }
+      break
+    }
+    $sw.netfx = @{ release = [int]$fx.Release; file = $max.ToString() }
+  } catch { }
+  try { $sw.kbs = @(Get-HotFix -ErrorAction Stop | ForEach-Object { [string]$_.HotFixID } | Where-Object { $_ -match '^KB\d+$' }) } catch { }
+  $dn = @()
+  foreach ($base in (@("$env:ProgramFiles\dotnet", "${env:ProgramFiles(x86)}\dotnet") | Select-Object -Unique)) {
+    foreach ($fw in @(@('core', 'Microsoft.NETCore.App'), @('aspnet', 'Microsoft.AspNetCore.App'))) {
+      foreach ($d in @(Get-ChildItem (Join-Path $base "shared\$($fw[1])") -Directory -ErrorAction SilentlyContinue)) { if ($d.Name -match '^\d+\.\d+\.\d+') { $dn += @{ fw = $fw[0]; version = $d.Name } } }
+    }
+  }
+  $sw.dotnet = $dn
+  $sw.node = Get-NodeInstalls $roots
+  return $sw
+}
+
+function Write-SoftwareSummary($sw) {
+  if ($sw.off) { Write-Host 'Software versions: off (-NoInventory)'; return }
+  $t = @()
+  if ($sw.os) { $t += ('Windows build {0}.{1}' -f $sw.os.build, $sw.os.ubr) }
+  if ($sw.netfx) { $t += ('.NET Framework {0}' -f $sw.netfx.file) }
+  foreach ($d in @($sw.dotnet | Where-Object { $_.fw -eq 'core' })) { $t += ".NET $($d.version)" }
+  foreach ($n in @($sw.node)) { $t += "Node.js $($n.version)" + $(if ($n.running) { ' (running)' } else { '' }) }
+  Write-Host ('Software versions: ' + ($t -join ', '))
+}
+
 # ---------- install ----------
 if ($Install) {
   $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -250,12 +322,13 @@ if ($Install) {
   if ([IO.Path]::GetFullPath($ScriptPath) -ne [IO.Path]::GetFullPath($InstalledScript)) {
     Copy-Item -Path $ScriptPath -Destination $InstalledScript -Force
   }
-  @{ Collector = $Collector; ApiKey = $ApiKey; LogDir = $dir; Site = $Site; Name = $Name; WebRoot = @($WebRoot); NoFim = [bool]$NoFim; NoEventLog = [bool]$NoEventLog } | ConvertTo-Json | Set-Content -Path $ConfigFile -Encoding UTF8
+  @{ Collector = $Collector; ApiKey = $ApiKey; LogDir = $dir; Site = $Site; Name = $Name; WebRoot = @($WebRoot); NoFim = [bool]$NoFim; NoEventLog = [bool]$NoEventLog; NoInventory = [bool]$NoInventory } | ConvertTo-Json | Set-Content -Path $ConfigFile -Encoding UTF8
   $roots = @(Resolve-WebRoots)
   if ($NoFim) { Write-Host 'File monitoring (FIM): off (-NoFim)' }
   elseif ($roots.Count) { Write-Host ("File monitoring (FIM): " + (($roots | ForEach-Object { $_.Path }) -join ', ')) }
   else { Write-Host 'File monitoring (FIM): web folder not found - add -WebRoot "<folder>" to enable it' -ForegroundColor Yellow }
   Write-Host ("Windows Event Log: " + $(if ($NoEventLog) { 'off (-NoEventLog)' } else { 'on' }))
+  Write-SoftwareSummary (Get-Software $roots)
   # จำกัดสิทธิ์ทั้งโฟลเดอร์ (มี API key) ให้เฉพาะ Administrators และ SYSTEM
   try { Set-DataDirAcl } catch { }
 
@@ -294,6 +367,7 @@ if ($Test) {
     if ($NoFim) { Write-Host 'File monitoring (FIM): off (-NoFim)' }
     elseif ($roots.Count) { Write-Host ("File monitoring (FIM): " + (($roots | ForEach-Object { '{0} -> {1}' -f $_.Path, $_.Url }) -join ', ')) }
     else { Write-Host 'File monitoring (FIM): web folder not found - add -WebRoot "<folder>" to enable it' -ForegroundColor Yellow }
+    Write-SoftwareSummary (Get-Software $roots)
   } catch {
     if ($_.Exception.Message -match '\(401\)') {
       Write-Host "FAILED - Sentinel at $Collector answered, but the API key was rejected." -ForegroundColor Red
@@ -695,6 +769,8 @@ $AgentInfo.fim = if ($NoFim) { 'off' } elseif ($webRoots.Count) { ($webRoots | F
 $AgentInfo.eventLog = -not $NoEventLog
 
 $lastBeat = [DateTime]::MinValue
+$lastSoft = [DateTime]::MinValue
+$SoftEverySec = 3600
 $backoff = 0
 
 while ($true) {
@@ -758,8 +834,12 @@ while ($true) {
     }
 
     if (((Get-Date) - $lastBeat).TotalSeconds -ge 60) {
-      $null = Send-Json '/api/agent/heartbeat' @{ agent = $AgentInfo; status = @{ logDir = $dir; file = $state.file; backlogBytes = 0 } }
+      $beat = @{ agent = $AgentInfo; status = @{ logDir = $dir; file = $state.file; backlogBytes = 0 } }
+      $softDue = ((Get-Date) - $lastSoft).TotalSeconds -ge $SoftEverySec
+      if ($softDue) { try { $beat.software = Get-Software $webRoots } catch { Write-AgentLog "Software versions: $($_.Exception.Message)" 'WARN' } }
+      $null = Send-Json '/api/agent/heartbeat' $beat
       $lastBeat = Get-Date
+      if ($softDue) { $lastSoft = Get-Date }
     }
     $backoff = 0   # รีเซ็ตเมื่อทุกขั้นในรอบนี้สำเร็จ (ถ้าส่งไม่ได้ จะรอนานขึ้นเรื่อย ๆ 5 → 10 → … → 120 วินาที)
   } catch {

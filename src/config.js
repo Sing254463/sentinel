@@ -97,6 +97,8 @@ const DEFAULTS = {
     rateLimit: 150, // คำขอต่อวินาที (ลดลงถ้า staging บอบบาง)
     timeoutMin: 20, // หยุดถ้ายิงเกินเวลานี้
   },
+  // เทียบรุ่น Node.js / .NET / Windows ที่ agent รายงาน กับรายการช่องโหว่จาก Node.js, NVD และ Microsoft (ดาวน์โหลดอย่างเดียว)
+  inventory: { enabled: true, refreshHours: 12 },
   desktop: { notify: true, notifyMinSeverity: 'high', openAtLogin: false, startHidden: false },
 };
 

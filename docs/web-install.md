@@ -8,7 +8,7 @@
  server ลูกค้า C  ─ agent ─┘                                                              (เบราว์เซอร์ + login)
 ```
 
-ในคู่มือนี้ใช้ชื่อตัวอย่าง `sentinel.example.com` และรุ่น `0.6.1` ให้เปลี่ยนเป็นของคุณ
+ในคู่มือนี้ใช้ชื่อตัวอย่าง `sentinel.example.com` และรุ่น `0.7.0` ให้เปลี่ยนเป็นของคุณ
 
 - [1. เตรียมก่อนติดตั้ง](#1-เตรียมก่อนติดตั้ง)
 - [2. ติดตั้งบน server กลาง](#2-ติดตั้งบน-server-กลาง)
@@ -35,13 +35,13 @@ Windows Firewall บน server กลาง ตัวติดตั้งเป
 
 ## 2. ติดตั้งบน server กลาง
 
-**2.1** ดาวน์โหลด `Sentinel-Web-0.6.1.zip` จากหน้า [Releases](https://github.com/Sing254463/sentinel/releases)
+**2.1** ดาวน์โหลด `Sentinel-Web-0.7.0.zip` จากหน้า [Releases](https://github.com/Sing254463/sentinel/releases)
 
 **2.2** เปิด **PowerShell แบบ Run as administrator** แล้วแตก zip ไปไว้ที่ `C:\Sentinel` (ใช้ชื่อโฟลเดอร์ที่ไม่มีเลขรุ่น จะอัปเดตง่าย):
 
 ```powershell
-Expand-Archive "$env:USERPROFILE\Downloads\Sentinel-Web-0.6.1.zip" C:\
-Rename-Item C:\Sentinel-Web-0.6.1 Sentinel
+Expand-Archive "$env:USERPROFILE\Downloads\Sentinel-Web-0.7.0.zip" C:\
+Rename-Item C:\Sentinel-Web-0.7.0 Sentinel
 cd C:\Sentinel
 ```
 
@@ -94,7 +94,7 @@ First login (you must change this password right away):
 
 ## 4. เพิ่ม server ลูกค้า
 
-> แจ้งลูกค้าและขออนุญาตก่อนติดตั้ง agent ทุกครั้ง log ของเว็บมี IP และข้อมูลของผู้ใช้งาน ซึ่งเป็นข้อมูลส่วนบุคคลตาม PDPA
+> แจ้งลูกค้าและขออนุญาตก่อนติดตั้ง agent ทุกครั้ง log ของเว็บมี IP และข้อมูลของผู้ใช้งาน ซึ่งเป็นข้อมูลส่วนบุคคลตาม PDPA · agent 1.6.0 เก็บรุ่นของ Windows, .NET และ Node.js บนเครื่องด้วย ถ้าลูกค้าไม่ต้องการ อย่าดับเบิลคลิก ให้เปิด PowerShell แบบ Administrator แล้วรัน `.\sentinel-agent-acme.exe -Install -NoInventory` แทน
 
 **บนแดชบอร์ด** (Admin หรือ IT)
 1. การ์ด **"เชื่อมต่อ Server (Agent)"** → หัวข้อ **API key ของลูกค้า** → ใส่ชื่อลูกค้า → **สร้าง key**
@@ -127,6 +127,7 @@ First login (you must change this password right away):
 | ตรวจเว็บของเราเอง | **ตรวจความปลอดภัยเว็บ** → ใส่ URL → **ตรวจ** |
 | ดูข่าวช่องโหว่ | **ข่าวช่องโหว่ใหม่** |
 | ดูว่าใครในทีมทำอะไร | **บันทึกการใช้งาน (audit log)** (เฉพาะ Admin) |
+| ดูว่า server ไหนต้องอัปเดต Windows / .NET / Node.js | **เชื่อมต่อ Server (Agent)** → คลิกป้ายรุ่นซอฟต์แวร์ของเครื่องนั้น (ต้องใช้ agent 1.6.0) |
 | เช็กว่า agent ยังทำงาน | **เชื่อมต่อ Server (Agent)** → สถานะ ออนไลน์ / ขาดการติดต่อ |
 
 **ควรรู้:** agent **อ่าน log แล้วแจ้งเตือนเท่านั้น ไม่ได้บล็อกการโจมตีบน server ลูกค้า** การบล็อก IP ในแดชบอร์ดมีผลเฉพาะเว็บที่วางไว้หลังตัวดักจับของ Sentinel ([ดูวิธีวางคั่นหน้าเว็บ](../README.md#ใช้กับแอปจริง)) ถ้าเจอ IP ที่โจมตี server ลูกค้า ให้บล็อกที่ firewall ของ server นั้น
@@ -146,15 +147,16 @@ First login (you must change this password right away):
 ```powershell
 $app = 'C:\Sentinel'
 Stop-ScheduledTask 'Sentinel Server'
-Expand-Archive "$env:USERPROFILE\Downloads\Sentinel-Web-0.6.1.zip" C:\sentinel-new
-robocopy C:\sentinel-new\Sentinel-Web-0.6.1 $app /E
+Expand-Archive "$env:USERPROFILE\Downloads\Sentinel-Web-0.7.0.zip" C:\sentinel-new
+robocopy C:\sentinel-new\Sentinel-Web-0.7.0 $app /E
 cd $app
 ```
 
 แล้ว**รันคำสั่งติดตั้งเดิมในข้อ 2.3 ซ้ำอีกครั้ง** (ตัวเลือกเดิมทุกตัว) Sentinel จะเปิดขึ้นมาเป็นรุ่นใหม่ · เสร็จแล้วลบ `C:\sentinel-new` ได้
 
 **agent บน server ลูกค้าไม่อัปเดตเอง** ดูเลขรุ่นได้ในตาราง "Server ที่เชื่อมต่อแล้ว"
-- agent รุ่น **1.0–1.4 ต้องเปลี่ยนเป็น 1.5.0** เพราะรุ่นเก่ามีบั๊กที่ทำให้ไม่ทำงานหลังติดตั้ง
+- **1.5.0 ใช้ต่อได้** แต่ต้องเปลี่ยนเป็น **1.6.0** ถ้าอยากรู้ว่าซอฟต์แวร์บน server ไหนมีช่องโหว่
+- agent รุ่น **1.0–1.4 ต้องเปลี่ยน** เพราะรุ่นเก่ามีบั๊กที่ทำให้ไม่ทำงานหลังติดตั้ง
 - วิธี: สร้าง key ใหม่ให้ลูกค้ารายนั้น → ดาวน์โหลด agent → ดับเบิลคลิกติดตั้งทับ (ไม่ต้องถอนของเก่า) → ลบ key เก่า
 
 ## 7. สำรองข้อมูล / ถอนการติดตั้ง

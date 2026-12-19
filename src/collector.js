@@ -9,6 +9,7 @@ import { ingestLines } from './logwatch.js';
 import { touchAgent } from './agents.js';
 import { ingestOne } from './dashboard.js';
 import { ingestAgentEvents } from './hostwatch.js';
+import { cleanSoftware, softwareChanged } from './inventory.js';
 
 let server = null;
 let lastError = '';
@@ -56,7 +57,9 @@ async function route(req, res) {
   const customer = k.customer;
 
   if (url.pathname === '/api/agent/heartbeat') {
-    const a = touchAgent(body.agent, ip, { status: body.status, customer });
+    const software = cleanSoftware(body.software);
+    const a = touchAgent(body.agent, ip, { status: body.status, customer, software });
+    if (software) softwareChanged();
     return json(res, 200, { ok: true, name: a.name, customer, serverTime: Date.now() });
   }
 
