@@ -79,10 +79,9 @@ try {
 # ---- จำกัดสิทธิ์ไฟล์ลับ: config.json (รหัสใบรับรอง, token แจ้งเตือน) และ data\ (ฐานข้อมูล) ----
 $dataDir = Join-Path $Root 'data'
 New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
-foreach ($p in @((Join-Path $Root 'config.json'), $dataDir)) {
-  & icacls $p /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' /T /Q 2>$null | Out-Null
-}
-# icacls ใส่ (OI)(CI) กับไฟล์ไม่ได้ — ใส่แบบไฟล์ให้ config.json อีกรอบ
+# ตั้งที่โฟลเดอร์อย่างเดียวแล้วให้ไฟล์ข้างในรับสิทธิ์ต่อ — ห้ามใช้ /T กับ (OI)(CI) (ไฟล์จะเหลือ ACL ว่าง เปิดฐานข้อมูลไม่ได้)
+& icacls $dataDir /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' /Q | Out-Null
+if (Get-ChildItem $dataDir -Force -ErrorAction SilentlyContinue) { & icacls (Join-Path $dataDir '*') /reset /T /C /Q | Out-Null }
 & icacls (Join-Path $Root 'config.json') /inheritance:r /grant:r '*S-1-5-32-544:F' '*S-1-5-18:F' /Q | Out-Null
 
 # ---- Firewall ----

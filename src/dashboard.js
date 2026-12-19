@@ -191,14 +191,17 @@ async function route(req, res) {
   res.setHeader('referrer-policy', 'no-referrer');
   if (dashboardTls() || (auth.serverMode() && config.server.behindProxy)) res.setHeader('strict-transport-security', 'max-age=31536000');
 
-  // ไฟล์ agent สำหรับนำไปวางบน server
-  if (req.method === 'GET' && p === '/agent/sentinel-agent.ps1') {
+  // ไฟล์ agent สำหรับนำไปวางบน server — .exe (หลัก, แดชบอร์ดต่อท้ายด้วยค่าตั้ง) และ .ps1 (ตัวสคริปต์ล้วน)
+  const agentFile = req.method === 'GET' && { '/agent/sentinel-agent.exe': 'sentinel-agent.exe', '/agent/sentinel-agent.ps1': 'sentinel-agent.ps1' }[p];
+  if (agentFile) {
+    const file = path.join(ROOT, 'agent', agentFile);
+    if (!fs.existsSync(file)) return json(res, 404, { error: `ไม่พบ ${agentFile} — รัน npm run build:agent` });
     res.writeHead(200, {
       'content-type': 'application/octet-stream',
-      'content-disposition': 'attachment; filename="sentinel-agent.ps1"',
+      'content-disposition': `attachment; filename="${agentFile}"`,
       'cache-control': 'no-store',
     });
-    return fs.createReadStream(path.join(ROOT, 'agent', 'sentinel-agent.ps1')).pipe(res);
+    return fs.createReadStream(file).pipe(res);
   }
 
   if (req.method === 'GET' && STATIC[p]) {

@@ -53,7 +53,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '1.4.0'
+$AgentVersion = '1.5.0'
 
 # ---- ค่าที่ฝังมาจากแดชบอร์ด (ปุ่ม "ดาวน์โหลด agent ที่ตั้งค่าแล้ว") ----
 # ไฟล์ที่มีค่าตรงนี้ = มี API key อยู่ข้างใน: ถือเป็นความลับ ห้ามใส่ใน Git / ห้ามส่งต่อ · ลบทิ้งได้หลัง -Install
@@ -77,6 +77,14 @@ if (-not (Test-Path $DataDir)) { New-Item -ItemType Directory -Path $DataDir -Fo
 $MaxBatchLines = 500
 $MaxReadBytes = 2MB
 
+# จำกัดสิทธิ์โฟลเดอร์ (มี API key) ให้เฉพาะ Administrators และ SYSTEM
+# ตั้งที่โฟลเดอร์อย่างเดียว แล้วให้ไฟล์ข้างในรับสิทธิ์จากโฟลเดอร์ — ห้ามใช้ icacls /T กับ (OI)(CI):
+# ไฟล์จะเหลือ ACL ว่าง ไม่มีใครอ่านได้ (บั๊กของ agent รุ่นก่อน 1.5.0 — เรียกตัวนี้ซ้ำเพื่อซ่อม)
+function Set-DataDirAcl {
+  & icacls $DataDir /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' /Q 2>&1 | Out-Null
+  if (Get-ChildItem $DataDir -Force -ErrorAction SilentlyContinue) { & icacls (Join-Path $DataDir '*') /reset /T /C /Q 2>&1 | Out-Null }
+}
+
 function Write-AgentLog([string]$Message, [string]$Level = 'INFO') {
   $line = '{0} [{1}] {2}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Level, $Message
   Write-Host $line
@@ -97,8 +105,10 @@ if ($Uninstall) {
     Write-Host "Scheduled task '$TaskName' not found."
   }
   if (Test-Path $DataDir) {
+    try { Set-DataDirAcl } catch { }  # ไฟล์จากรุ่นเก่าอาจถูกล็อกจนลบไม่ได้
     Remove-Item -Path $DataDir -Recurse -Force -ErrorAction SilentlyContinue
-    Write-Host "Removed $DataDir (config, API key, state, log)."
+    if (Test-Path $DataDir) { Write-Host "Could not remove $DataDir completely - delete it manually." -ForegroundColor Yellow }
+    else { Write-Host "Removed $DataDir (config, API key, state, log)." }
   }
   return
 }
@@ -106,6 +116,8 @@ if ($Uninstall) {
 # ---------- settings (parameters override the saved config file) ----------
 $saved = @{}
 if (Test-Path $ConfigFile) {
+  try { $null = [IO.File]::ReadAllBytes($ConfigFile) }
+  catch [UnauthorizedAccessException] { try { Set-DataDirAcl } catch { } }  # ติดตั้งจากรุ่นเก่าที่ล็อกไฟล์จนอ่านไม่ได้ -> ซ่อม (ต้องเป็น Administrator)
   $obj = Get-Content $ConfigFile -Raw | ConvertFrom-Json
   foreach ($p in $obj.PSObject.Properties) { $saved[$p.Name] = $p.Value }
 }
@@ -115,11 +127,13 @@ if (-not $Collector -and $EmbeddedCollector) { $Collector = $EmbeddedCollector; 
 if (-not $ApiKey -and $EmbeddedApiKey) { $ApiKey = $EmbeddedApiKey; $FromEmbedded = $true }
 if (-not $Collector) { $Collector = $saved['Collector'] }
 if (-not $ApiKey) { $ApiKey = $saved['ApiKey'] }
-if (-not $LogDir) { $LogDir = $saved['LogDir'] }
+# ระบุ -Site มาเอง = เปลี่ยนเว็บ: ไม่ใช้โฟลเดอร์ log / โฟลเดอร์เว็บของเว็บเดิมที่จำไว้
+$siteChanged = $PSBoundParameters.ContainsKey('Site')
+if (-not $LogDir -and -not $siteChanged) { $LogDir = $saved['LogDir'] }
 if (-not $Site) { $Site = $saved['Site'] }
 if (-not $Name) { $Name = $saved['Name'] }
 if (-not $Name) { $Name = $env:COMPUTERNAME }
-if (-not $WebRoot -and $saved['WebRoot']) { $WebRoot = @($saved['WebRoot']) }
+if (-not $WebRoot -and $saved['WebRoot'] -and -not $siteChanged) { $WebRoot = @($saved['WebRoot']) }
 if (-not $PSBoundParameters.ContainsKey('NoFim')) { $NoFim = [bool]$saved['NoFim'] }
 if (-not $PSBoundParameters.ContainsKey('NoEventLog')) { $NoEventLog = [bool]$saved['NoEventLog'] }
 # รับ -WebRoot "a,b" จาก command line ของ scheduled task ได้ด้วย
@@ -167,9 +181,11 @@ function Resolve-IisLogDir {
     if ($sites.Count -gt 1) {
       Write-Host 'This server has several IIS sites. Run again with -Site "<name>":' -ForegroundColor Yellow
       $sites | ForEach-Object { Write-Host ("  -Site ""{0}""   (id {1}, {2})" -f $_.Name, $_.id, ($_.bindings.Collection | ForEach-Object { $_.bindingInformation }) -join ' ') }
-      exit 1
+      exit 3  # sentinel-agent.exe ถามชื่อเว็บแล้วลองใหม่
     }
-    throw "IIS site '$Site' not found."
+    Write-Host "IIS site '$Site' not found. Sites on this server:" -ForegroundColor Yellow
+    @(Get-Website) | ForEach-Object { Write-Host ('  -Site "{0}"' -f $_.Name) }
+    exit 3  # sentinel-agent.exe ถามชื่อใหม่
   }
   $root = Join-Path $env:SystemDrive 'inetpub\logs\LogFiles'
   $dirs = @(Get-ChildItem $root -Directory -Filter 'W3SVC*' -ErrorAction SilentlyContinue)
@@ -177,7 +193,7 @@ function Resolve-IisLogDir {
   if ($dirs.Count -gt 1) {
     Write-Host "Several log folders found. Run again with -LogDir:" -ForegroundColor Yellow
     $dirs | ForEach-Object { Write-Host ("  -LogDir ""{0}""" -f $_.FullName) }
-    exit 1
+    exit 4  # sentinel-agent.exe ถามโฟลเดอร์แล้วลองใหม่
   }
   throw "No IIS log folder found under $root. Use -LogDir."
 }
@@ -241,19 +257,24 @@ if ($Install) {
   else { Write-Host 'File monitoring (FIM): web folder not found - add -WebRoot "<folder>" to enable it' -ForegroundColor Yellow }
   Write-Host ("Windows Event Log: " + $(if ($NoEventLog) { 'off (-NoEventLog)' } else { 'on' }))
   # จำกัดสิทธิ์ทั้งโฟลเดอร์ (มี API key) ให้เฉพาะ Administrators และ SYSTEM
-  try { & icacls $DataDir /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' /T | Out-Null } catch { }
+  try { Set-DataDirAcl } catch { }
 
   $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}"' -f $InstalledScript)
-  $trigger = New-ScheduledTaskTrigger -AtStartup
+  # เริ่มตอนเปิดเครื่อง + ตัวเฝ้า: ทุก 1 นาทีลองเริ่มใหม่ ถ้า agent ตาย/ถูกปิด (ถ้ายังทำงานอยู่ Task Scheduler ข้ามให้ — IgnoreNew)
+  # (RestartCount ของ Task Scheduler ช่วยแค่ตอนเริ่มไม่ขึ้น ไม่ช่วยตอน process ตายระหว่างทำงาน)
+  # (ระบุ Duration เอง: Server 2012 R2 ไม่รับแบบไม่ระบุ และ [TimeSpan]::MaxValue ใช้ไม่ได้ในรุ่นใหม่)
+  $watchdog = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1) -RepetitionDuration (New-TimeSpan -Days 3650)
+  $trigger = @((New-ScheduledTaskTrigger -AtStartup), $watchdog)
   $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
-  $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero)
+  $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero)
   Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description 'Sentinel Agent: ships IIS logs to Sentinel' -Force | Out-Null
   Start-ScheduledTask -TaskName $TaskName
   Write-Host "Installed and started scheduled task '$TaskName' (runs at startup as SYSTEM)." -ForegroundColor Green
   Write-Host "Agent files: $DataDir  (outside the web folder - safe from deploys)"
   Write-Host "Agent log:   $AgentLog"
   # ไฟล์ที่ดาวน์โหลดมามี API key ฝังอยู่ — ติดตั้งแล้วไม่ต้องเก็บไว้ (สำเนาที่ ProgramData จำกัดสิทธิ์ไว้แล้ว)
-  if ($EmbeddedApiKey -and [IO.Path]::GetFullPath($ScriptPath) -ne [IO.Path]::GetFullPath($InstalledScript)) {
+  # (sentinel-agent.exe แสดงข้อความนี้เองโดยชี้ที่ไฟล์ .exe)
+  if ($EmbeddedApiKey -and -not $env:SENTINEL_AGENT_LAUNCHER -and [IO.Path]::GetFullPath($ScriptPath) -ne [IO.Path]::GetFullPath($InstalledScript)) {
     Write-Host ''
     Write-Host "You can now delete $ScriptPath - it contains the API key." -ForegroundColor Yellow
     Write-Host '(The installed copy in ProgramData is readable only by Administrators and SYSTEM.)'
@@ -276,7 +297,7 @@ if ($Test) {
   } catch {
     if ($_.Exception.Message -match '\(401\)') {
       Write-Host "FAILED - Sentinel at $Collector answered, but the API key was rejected." -ForegroundColor Red
-      Write-Host 'Copy the command again from the Sentinel dashboard ("Connect a server") - the key may have changed.'
+      Write-Host 'Download the agent again from the Sentinel dashboard ("Connect a server") - the key may have been changed or disabled.'
     } elseif ($_.Exception.Message -match 'trust relationship|SSL/TLS|certificate|could not establish secure') {
       Write-Host "FAILED - HTTPS connection to $Collector failed: $($_.Exception.Message)" -ForegroundColor Red
       Write-Host 'The Sentinel certificate is not trusted by this server. Use a certificate from a public CA (e.g. Let''s Encrypt) or your company CA,'

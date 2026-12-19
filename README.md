@@ -104,9 +104,11 @@ npm run dist         # สร้างไอคอน แล้ว build ด้�
 | HTTPS | ไม่จำเป็น (127.0.0.1) | ✅ บังคับ |
 
 ### ติดตั้งเวอร์ชัน Web บน server กลาง
+> 📘 **คู่มือทีละขั้น: [docs/web-install.md](docs/web-install.md)** — ติดตั้ง, เข้าใช้งานครั้งแรก, เพิ่ม server ลูกค้า, ใช้งานประจำวัน, อัปเดต, แก้ปัญหา
+
 ต้องมี: Windows Server (หรือ Windows 10+), **Node.js 22.13+** ([nodejs.org](https://nodejs.org) รุ่น LTS) และ**ใบรับรอง HTTPS** ของชื่อโดเมน server นี้
 
-1. ดาวน์โหลด `Sentinel-Web-<เวอร์ชัน>.zip` แตกไว้ที่ เช่น `C:\Sentinel`
+1. ดาวน์โหลด `Sentinel-Web-<เวอร์ชัน>.zip` แตกแล้วเปลี่ยนชื่อโฟลเดอร์เป็น `C:\Sentinel`
 2. เปิด PowerShell แบบ **Administrator** ในโฟลเดอร์นั้น แล้วรันแบบใดแบบหนึ่ง:
 
 ```powershell
@@ -122,7 +124,7 @@ powershell -ExecutionPolicy Bypass -File .\server\install-server.ps1 -BehindProx
 
 - `-PublicUrl` = ที่อยู่ที่ agent บน server ลูกค้าใช้ส่งข้อมูลกลับมา — ฝังลงในไฟล์ agent ที่ดาวน์โหลดจากแดชบอร์ด
 - เปลี่ยนพอร์ตได้ด้วย `-Port` / `-CollectorPort` · log อยู่ที่ `data\sentinel.log` · ถอนการติดตั้ง: `-Uninstall` (เก็บข้อมูลและ config ไว้)
-- อัปเดตรุ่น: แตก zip ใหม่ทับโฟลเดอร์เดิม (`config.json` และ `data\` ไม่อยู่ใน zip จึงไม่ถูกทับ) แล้วสั่ง `Restart-ScheduledTask "Sentinel Server"` หรือรีสตาร์ตเครื่อง
+- อัปเดตรุ่น: ดู[ขั้นตอนอัปเดต](docs/web-install.md#6-อัปเดตเป็นรุ่นใหม่) (ผู้ใช้ key และประวัติไม่หาย)
 
 ### ตั้งค่าเอง (แทนตัวติดตั้ง)
 `npm run setup:server -- --pfx C:\certs\sentinel.pfx --pfx-pass "..." --public-url https://sentinel.example.com:9100` ตั้งค่าให้เหมือนตัวติดตั้ง (แต่ไม่ตั้ง firewall / Task Scheduler) หรือแก้ `config.json` เอง:
@@ -177,7 +179,7 @@ npm run user -- disable somchai.it
 ```
 
 ### API key แยกต่อลูกค้า
-การ์ด **"เชื่อมต่อ Server (Agent)"** → **API key ของลูกค้า** → ใส่ชื่อลูกค้า → **สร้าง key** → กด **⬇ ดาวน์โหลด agent ที่ตั้งค่าแล้ว** — ได้ไฟล์ เช่น `sentinel-agent-acme.ps1` ที่ฝังที่อยู่ของ Sentinel และ key ของลูกค้ารายนั้นไว้แล้ว เอาไปวางบน server ลูกค้าแล้วรันแค่ `-Install`
+การ์ด **"เชื่อมต่อ Server (Agent)"** → **API key ของลูกค้า** → ใส่ชื่อลูกค้า → **สร้าง key** → กด **⬇ ดาวน์โหลด agent ที่ตั้งค่าแล้ว** — ได้ไฟล์ เช่น `sentinel-agent-acme.exe` ที่ฝังที่อยู่ของ Sentinel และ key ของลูกค้ารายนั้นไว้แล้ว เอาไปวางบน server ลูกค้าแล้ว**ดับเบิลคลิก**
 - ⚠️ **ไฟล์ที่ดาวน์โหลดมี API key** — ห้ามใส่ใน Git / ห้ามส่งต่อ · ติดตั้งเสร็จลบทิ้งได้ (agent เก็บสำเนาไว้ที่ `C:\ProgramData\SentinelAgent\` ที่จำกัดสิทธิ์แล้ว) · ไฟล์ถูกสร้างในเบราว์เซอร์ของคนที่กด (server ไม่มี key เต็ม) ต้องมีสิทธิ์จัดการ agent (Admin/IT) และทุกครั้งที่ดาวน์โหลดถูกบันทึกใน audit log
 - ทำไฟล์หายหลังซ่อน key ไปแล้ว → สร้าง key ใหม่แล้วลบอันเดิม (ระบบไม่เก็บ key เต็ม)
 - ข้อมูลที่ส่งมาด้วย key ของลูกค้าจะติดชื่อลูกค้า เช่น agent `บริษัท ก/WEB01`, แหล่งข้อมูล `agent:บริษัท ก/WEB01` — ยึดตาม key ไม่ใช่ชื่อที่ agent บอกมาเอง (ปลอมไม่ได้) เครื่องชื่อซ้ำกันของคนละลูกค้าจึงไม่ปนกัน
@@ -314,17 +316,22 @@ Sentinel ดาวน์โหลด [CISA Known Exploited Vulnerabilities](http
 ## เฝ้า server โดยไม่ต้องติดตั้ง Sentinel บน server (Agent) — แนะนำ
 
 ```
-[Server IIS]  sentinel-agent.ps1 ──(บรรทัด log ใหม่ ผ่านเครือข่ายบริษัท)──►  [เครื่องคุณ] Sentinel
+[Server IIS]  sentinel-agent.exe ──(บรรทัด log ใหม่ ผ่านเครือข่ายบริษัท)──►  [เครื่องคุณ] Sentinel
               อ่าน log อย่างเดียว                                           ตรวจจับ + แจ้งเตือน Windows + แดชบอร์ด
 ```
 
 1. เปิดแอป Sentinel → การ์ด **"เชื่อมต่อ Server (Agent)"** (ล่างสุดของแดชบอร์ด หรือคลิกขวาที่ไอคอนโล่) → **เปิดรับข้อมูลจาก server**
 2. กด **⬇ ดาวน์โหลด agent ที่ตั้งค่าแล้ว** (ฝังที่อยู่ของ Sentinel + API key ไว้ในไฟล์แล้ว) แล้วคัดลอกไปไว้บน server
-3. บน server (PowerShell แบบ Administrator): `powershell -ExecutionPolicy Bypass -File .\sentinel-agent.ps1 -Test` → ต้องขึ้น `OK - Sentinel answered`
-4. `... -Install` → agent จะทำงานเบื้องหลังและเริ่มเองเมื่อ server รีสตาร์ต แล้วลบไฟล์ที่ดาวน์โหลดมาทิ้งได้
+3. บน server: **ดับเบิลคลิก** `sentinel-agent.exe` → กด **Yes** ที่ Windows ถามสิทธิ์ Administrator
+4. agent ทดสอบการเชื่อมต่อ แล้วติดตั้งให้ทำงานเบื้องหลัง **เริ่มเองทุกครั้งที่ server เปิดเครื่อง** (Task Scheduler, รันเป็น SYSTEM, รีสตาร์ตเองถ้าหลุด) → ขึ้นกล่องสรุปผลเป็นภาษาไทย กด OK → ลบไฟล์ที่ดาวน์โหลดมาทิ้งได้
+   - ไม่สำเร็จ → กล่องบอกว่าไม่สำเร็จ และหน้าต่างสีดำยังเปิดไว้ให้อ่านรายละเอียด
+   - server มีหลายเว็บใน IIS → agent แสดงรายชื่อเว็บแล้วให้พิมพ์ชื่อเว็บที่จะเฝ้า (พิมพ์ผิดจะถามใหม่)
+
+หรือรันจาก PowerShell / Command Prompt แบบ Administrator: `.\sentinel-agent.exe -Test` · `-Install` · `-Uninstall` (ตัวเลือกอื่นใส่ต่อท้ายได้ เช่น `-Site "Default Web Site"`, `-WebRoot "D:\sites\myweb"`, `-NoFim`)
 
 รายละเอียด
-- agent เป็นไฟล์ PowerShell ไฟล์เดียว ใช้ได้กับ Windows Server ทุกรุ่นที่มี PowerShell 5.1 ไม่ต้องติดตั้ง Node
+- agent เป็นไฟล์ `.exe` ไฟล์เดียว (ข้างในฝังสคริปต์ PowerShell ตัวทำงานไว้) ใช้ได้กับ Windows Server 2012 R2 ขึ้นไปที่มี PowerShell 5.1 + .NET Framework 4 ไม่ต้องติดตั้ง Node
+- **exe ยังไม่ได้เซ็นด้วยใบรับรอง (code signing):** ไฟล์ที่ดาวน์โหลดผ่านเบราว์เซอร์จะขึ้น "Windows protected your PC" → กด **Run anyway** (ถ้าไม่เห็นปุ่ม ให้กด **More info** ก่อน) · เครื่อง Windows 11 ที่เปิด **Smart App Control** หรือ server ที่บริษัทตั้ง **App Control (WDAC)** ไว้จะบล็อก exe ที่ไม่ได้เซ็น — กรณีนั้นใช้สคริปต์ล้วนแทน: `https://<Sentinel>/agent/sentinel-agent.ps1` แล้วรัน `powershell -ExecutionPolicy Bypass -File .\sentinel-agent.ps1 -Collector ... -ApiKey ... -Install`
 - อ่าน log อย่างเดียว ไม่แก้ IIS / web.config / ไม่กระทบการ deploy ผ่าน GitLab
 - ถ้าเครื่องคุณปิดอยู่ agent จะจำตำแหน่งไว้ แล้วส่งย้อนหลังให้เมื่อเครื่องกลับมาออนไลน์ — ปิดไปหลายวันก็ส่งไล่ทีละวันจนครบ (เวลาในประวัติเป็นเวลาจริงตาม log) ตราบใดที่ไฟล์ log ของ IIS วันนั้นยังไม่ถูกลบ
 - **ประวัติเก็บที่เครื่องที่รัน Sentinel** ไม่ใช่บน server: แอป desktop → `%APPDATA%\Sentinel\data\sentinel.db`, `npm start` → `data\sentinel.db` ในโฟลเดอร์โปรเจกต์ (ไม่ขึ้น git) · ค่าเริ่มต้นลบเหตุการณ์ที่เก่ากว่า 30 วัน ตั้ง `storage.retentionDays` เป็น `0` เพื่อเก็บไว้ตลอด
@@ -334,7 +341,7 @@ Sentinel ดาวน์โหลด [CISA Known Exploited Vulnerabilities](http
 - **ไฟล์ที่ตั้งค่าแล้ว (มี key) ห้ามใส่ใน Git** · ถ้าอยากให้ agent อยู่ใน repo ของเว็บ (เช่น `tools\sentinel-agent\`) ให้ใช้**ไฟล์เปล่า** (ในแดชบอร์ด: "ใช้ไฟล์เปล่า") แล้วใส่ `-Collector` / `-ApiKey` ตอน `-Install` — **ห้ามใส่ใน `public\`** (Next.js เปิดให้ดาวน์โหลดได้)
   ตอน `-Install` agent จะคัดลอกตัวเองไปไว้ที่ `C:\ProgramData\SentinelAgent\` และเก็บ config/API key/state/log ไว้ที่นั่น (จำกัดสิทธิ์ให้ Administrators/SYSTEM) — การ deploy ทับโฟลเดอร์เว็บไม่กระทบ agent
 - อัปเดต agent: รัน `-Install` ซ้ำจากไฟล์เวอร์ชันใหม่ — ไฟล์เปล่าใช้ค่าเดิมที่ติดตั้งไว้ · ไฟล์ที่ตั้งค่าแล้วใช้ค่าที่ฝังมา (ดาวน์โหลดใหม่ = เปลี่ยนที่อยู่/key ได้ในตัว)
-- ถอนการติดตั้ง: `powershell -ExecutionPolicy Bypass -File .\sentinel-agent.ps1 -Uninstall` (ลบ task และโฟลเดอร์ ProgramData ให้)
+- ถอนการติดตั้ง: `.\sentinel-agent.exe -Uninstall` (ไฟล์ไหนก็ได้ รวมถึงไฟล์เปล่า · ลบ task และโฟลเดอร์ ProgramData ให้)
 - ต้องมี **PowerShell 5.1** (มีในตัว Windows Server 2016 ขึ้นไป · Server 2012/2012 R2 ติดตั้ง WMF 5.1 เพิ่ม)
 - **ส่งผ่านอินเทอร์เน็ต (server ลูกค้าอยู่นอกบริษัท) ต้องใช้ HTTPS** — ตั้ง `tls` ใน config (ดู [เวอร์ชัน Web](#เวอร์ชัน-web-โหมด-server--ให้ทีมหลายคนเข้าดูผ่านเบราว์เซอร์)) แล้วใช้ `-Collector https://...` · agent 1.3 เปิด TLS 1.2 ให้เอง (Windows Server 2012/2016 ใช้ TLS 1.0 เป็นค่าเริ่มต้น) และเตือนถ้าส่งแบบ `http://` ออกนอกวง LAN
   ใบรับรองต้องเป็นที่เชื่อถือของ server ลูกค้า: ใช้ CA สาธารณะ (เช่น Let's Encrypt) หรือ CA ของบริษัท — ถ้าไม่เชื่อถือ `-Test` จะบอกวิธีแก้
@@ -505,6 +512,7 @@ fetch('http://127.0.0.1:9000/api/ingest', {
 | `scripts/user.js` | จัดการผู้ใช้ของโหมด server จาก command line (`npm run user`) |
 | `scripts/setup-server.mjs` | ตั้งค่าโหมด server ใน config.json + ตรวจใบรับรอง (`npm run setup:server`) |
 | `scripts/pack-web.mjs` | สร้าง `dist/Sentinel-Web-<เวอร์ชัน>.zip` (`npm run pack:web`) — ใส่เฉพาะไฟล์ใน git |
+| `agent/launcher/SentinelAgent.cs` | ตัว `.exe` ของ agent: ฝังสคริปต์ไว้ข้างใน, อ่านค่าตั้งที่แดชบอร์ดต่อท้ายไฟล์, ดับเบิลคลิก = ทดสอบแล้วติดตั้ง (`npm run build:agent` ใช้ csc.exe ที่มีในตัว Windows) |
 | `server/install-server.ps1` | ตัวติดตั้งเวอร์ชัน Web บน Windows Server (firewall, Task Scheduler, จำกัดสิทธิ์ไฟล์) |
 
 ## สิ่งที่ยังไม่รองรับ / ไอเดียต่อยอด

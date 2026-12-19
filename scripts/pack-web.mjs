@@ -17,7 +17,7 @@ const files = execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'ut
   .split('\0')
   .filter((f) => f && INCLUDE.some((re) => re.test(f)))
   .filter((f) => fs.existsSync(path.join(ROOT, f))); // ไฟล์ที่ลบไปแล้วแต่ยังไม่ commit
-for (const must of ['src/index.js', 'server/install-server.ps1', 'scripts/setup-server.mjs', 'agent/sentinel-agent.ps1']) {
+for (const must of ['src/index.js', 'server/install-server.ps1', 'scripts/setup-server.mjs', 'agent/sentinel-agent.ps1', 'agent/sentinel-agent.exe', 'docs/web-install.md']) {
   if (!files.includes(must)) throw new Error(`ไม่พบ ${must} ใน git — git add ก่อน`);
 }
 
