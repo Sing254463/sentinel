@@ -1,7 +1,7 @@
 {
   "name": "sentinel",
   "productName": "Sentinel",
-  "version": "0.5.2",
+  "version": "0.6.0",
   "description": "ระบบตรวจจับ บันทึกประวัติ และแจ้งเตือนการโจมตีเว็บ พร้อมแดชบอร์ดแบบเรียลไทม์",
   "type": "module",
   "private": true,
