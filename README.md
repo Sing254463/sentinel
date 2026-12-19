@@ -564,6 +564,7 @@ fetch('http://127.0.0.1:9000/api/ingest', {
 | `scripts/pack-web.mjs` | สร้าง `dist/Sentinel-Web-<เวอร์ชัน>.zip` (`npm run pack:web`) — ใส่เฉพาะไฟล์ใน git |
 | `agent/launcher/SentinelAgent.cs` | ตัว `.exe` ของ agent: ฝังสคริปต์ไว้ข้างใน, อ่านค่าตั้งที่แดชบอร์ดต่อท้ายไฟล์, ดับเบิลคลิก = ทดสอบแล้วติดตั้ง (`npm run build:agent` ใช้ csc.exe ที่มีในตัว Windows) |
 | `server/install-server.ps1` | ตัวติดตั้งเวอร์ชัน Web บน Windows Server (firewall, Task Scheduler, จำกัดสิทธิ์ไฟล์) |
+| `test/` | ชุดทดสอบอัตโนมัติ (`npm test`) — ดู [test/README.md](test/README.md) |
 
 ## สิ่งที่ยังไม่รองรับ / ไอเดียต่อยอด
 
