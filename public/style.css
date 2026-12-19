@@ -500,7 +500,7 @@ body.scoped #blocks-card, body.scoped #collector-toggle, body.scoped #session-st
 .plain-agent summary { cursor: pointer; }
 
 /* ---------- ลูกค้า ---------- */
-.cust-sel { max-width: 220px; padding: 5px 10px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); text-overflow: ellipsis; }
+.cust-sel { max-width: 180px; padding: 5px 10px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); text-overflow: ellipsis; }
 .cust-sel.on { border-color: var(--accent); font-weight: 600; }
 .cust-pick { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; font-size: 13px; }
 .cust-pick label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
@@ -523,3 +523,16 @@ body.scoped #blocks-card, body.scoped #collector-toggle, body.scoped #session-st
 .whatsnew li span { color: var(--ink-2); font-size: 13px; }
 .whatsnew form { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .link-btn { border: 0; background: none; padding: 0; color: var(--accent); cursor: pointer; text-decoration: underline; }
+.whatsnew form .spacer { flex: 1; }
+
+/* ---------- ทัวร์แนะนำ ---------- */
+.tour { position: fixed; inset: 0; z-index: 90; }
+.tour[hidden] { display: none; }
+.tour-hole { position: fixed; border-radius: 12px; outline: 2px solid var(--accent); box-shadow: 0 0 0 200vmax rgb(0 0 0 / 55%); pointer-events: none; }
+.tour-box { position: fixed; width: min(360px, calc(100vw - 24px)); padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--ink); box-shadow: 0 10px 40px rgb(0 0 0 / 35%); }
+.tour-box h2 { margin: 6px 0 4px; font-size: 16px; }
+.tour-box p { margin: 0 0 14px; font-size: 13.5px; line-height: 1.6; color: var(--ink-2); }
+.tour-top, .tour-act { display: flex; align-items: center; gap: 8px; }
+.tour-top .spacer { flex: 1; }
+.tour-act { justify-content: space-between; }
+.tour-new { font-size: 11.5px; font-weight: 600; padding: 0 8px; border-radius: 999px; background: var(--accent); color: #fff; }

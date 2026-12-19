@@ -93,6 +93,7 @@ async function api(path, opts = {}) {
 
 /* ---------- เข้าสู่ระบบ (โหมด server) ---------- */
 function showAuth(which) {
+  endTour(); // หมดเวลา login ระหว่างดูทัวร์ -> อย่าบังหน้า login
   document.body.classList.add('locked');
   $('#auth').hidden = false;
   $('#login-form').hidden = which !== 'login';
@@ -2434,11 +2435,140 @@ async function showWhatsNew(auto) {
   $('#wn-more').href = `https://github.com/Sing254463/sentinel/blob/v${encodeURIComponent(w.version)}/CHANGELOG.md`;
   const d = $('#whatsnew');
   if (d.open) return;
-  d.addEventListener('close', () => storage(() => localStorage.setItem(whatsNewKey(), w.version)), { once: true });
+  d.returnValue = '';
+  d.addEventListener(
+    'close',
+    () => {
+      storage(() => localStorage.setItem(whatsNewKey(), w.version));
+      if (d.returnValue === 'tour') startTour();
+    },
+    { once: true },
+  );
   d.showModal();
 }
 document.addEventListener('click', (e) => {
   if (e.target.closest('[data-whatsnew]')) showWhatsNew(false).catch(() => {});
+});
+
+/* ---------- ทัวร์แนะนำ: บอกทีละจุดว่าส่วนไหนทำอะไร ----------
+   ข้ามส่วนที่ไม่เห็นบนหน้า (ไม่มีสิทธิ์ / โหมด desktop) ให้เอง · fresh = ของใหม่ในรุ่นนี้ */
+const cardOf = (sel) => () => $(sel)?.closest('.card');
+const TOUR = [
+  { el: () => $('#live'), title: 'สถานะการเชื่อมต่อ', text: '"สด" = หน้านี้รับเหตุการณ์ใหม่ทันทีโดยไม่ต้องกดรีเฟรช ถ้าขึ้น "ขาดการเชื่อมต่อ" แปลว่าติดต่อ Sentinel ไม่ได้' },
+  { el: () => $('#mode'), title: 'โหมดการทำงาน', text: () => `"บล็อกอัตโนมัติ" ตัดคำขออันตรายทิ้ง · "เฝ้าดูอย่างเดียว" บันทึกและแจ้งเตือนเฉย ๆ${can('defend') ? ' คลิกเพื่อสลับ' : ''} · มีผลเฉพาะเว็บที่วางหลังตัวดักจับของ Sentinel ไม่ใช่ server ที่ใช้ agent` },
+  { el: () => $('#customer'), fresh: true, title: 'เลือกดูทีละลูกค้า', text: 'เลือกแล้วตัวเลข กราฟ ประวัติ และไฟล์ CSV จะเหลือเฉพาะลูกค้ารายนั้น · การแจ้งเตือนที่กระดิ่งยังขึ้นของทุกรายที่คุณดูแล' },
+  { el: () => $('#range'), fresh: true, title: 'ช่วงเวลา', text: 'ดูย้อนหลังได้ตั้งแต่ 1 ชั่วโมงถึง 90 วัน มีผลกับทั้งหน้า' },
+  { el: () => $('#bell'), title: 'กระดิ่งแจ้งเตือน', text: 'เหตุการณ์ระดับสูงขึ้นไป ตัวเลขสีแดงคือจำนวนที่ยังไม่ได้อ่าน · ปุ่มลำโพงข้าง ๆ เปิดเสียงเตือน' },
+  { el: () => $('#kpis'), title: 'ตัวเลขสรุป', text: 'ภาพรวมของช่วงเวลาที่เลือก ดู "ระดับสูง / วิกฤต" ก่อน เพราะเป็นเรื่องที่ควรเข้าไปตรวจ' },
+  { el: cardOf('#timeline'), title: 'ไทม์ไลน์การโจมตี', text: 'โดนโจมตีช่วงไหนมากน้อยแค่ไหน สีบอกความรุนแรง · ชี้ที่แท่งเพื่อดูจำนวน' },
+  { el: cardOf('#types'), title: 'ประเภทการโจมตี', text: 'โดนแบบไหนบ่อยที่สุด คลิกที่แถบเพื่อกรองประวัติเฉพาะประเภทนั้น' },
+  { el: cardOf('#topips'), title: 'IP ที่อันตรายที่สุด', text: () => `เรียงตามคะแนนความเสี่ยง คลิกแถวเพื่อดูทุกอย่างที่ IP นั้นทำ${can('defend') ? ' หรือกด "บล็อก"' : ''}` },
+  { el: cardOf('#prio'), title: 'ควรป้องกันอะไรก่อน', text: 'สิ่งที่ควรแก้เป็นอันดับแรก จากการโจมตีที่เจอจริง คลิกเพื่ออ่านวิธีแก้' },
+  { el: () => $('#vuln-card'), title: 'ข่าวช่องโหว่ใหม่', text: 'ช่องโหว่ที่เพิ่งประกาศและเกี่ยวกับซอฟต์แวร์ที่คุณใช้ · "ถูกโจมตีจริง" คือต้องรีบอัปเดต' },
+  { el: cardOf('#feed'), title: 'ประวัติการโจมตี', text: 'ทุกเหตุการณ์ที่ตรวจพบ คลิกแถวเพื่อดูหลักฐานและวิธีป้องกัน · กรอง ค้นหา และส่งออก CSV ได้' },
+  { el: () => $('#blocks-card'), title: 'IP ที่ถูกบล็อก', text: 'รายการ IP ที่ถูกบล็อกอยู่ทั้งแบบอัตโนมัติและบล็อกเอง · มีผลเฉพาะเว็บที่วางหลังตัวดักจับของ Sentinel' },
+  { el: cardOf('#info'), title: 'สถานะระบบ', text: () => (scoped() ? 'ลูกค้าที่คุณดูแล ระยะเวลาที่เก็บประวัติ และเลขรุ่น' : 'Sentinel ตั้งค่าไว้อย่างไร แจ้งเตือนทางไหน เก็บประวัติกี่วัน และเป็นรุ่นอะไร') },
+  { el: () => $('#alerts-card'), fresh: true, title: 'ตั้งค่าการแจ้งเตือน', text: 'ส่งเข้าอีเมล Office 365, Discord, Telegram, LINE หรือ webhook · เมื่อมีลูกค้าแล้ว เลือกที่ "ช่องทางของ" เพื่อส่งของแต่ละรายไปคนละที่' },
+  { el: () => $('#users-card'), fresh: true, title: 'ผู้ใช้และสิทธิ์', text: 'เพิ่มคนในทีม เลือกบทบาท และกำหนดที่ "ลูกค้าที่ดูแล" ว่าใครเห็นลูกค้ารายไหน' },
+  { el: () => $('#audit-card'), title: 'บันทึกการใช้งาน', text: 'ใครทำอะไร เมื่อไร เช่น login บล็อก IP หรือแก้การตั้งค่า' },
+  { el: () => $('#scan-card'), title: 'ตรวจความปลอดภัยเว็บ', text: () => (can('scan') ? 'ใส่ URL แล้วกด "ตรวจ" เพื่อดูว่าเว็บขาดการป้องกันอะไร เปิดหน้าเว็บตามปกติ ไม่ได้โจมตี' : 'ผลตรวจว่าเว็บขาดการป้องกันอะไร และวิธีแก้') },
+  { el: () => $('#exploit-card'), title: 'ยิงทดสอบช่องโหว่', text: 'ยิงโจมตีจริงเพื่อพิสูจน์ว่าเจาะได้ไหม ใช้กับเครื่องทดสอบที่ได้รับอนุญาตเท่านั้น · ปิดไว้เป็นค่าเริ่มต้น' },
+  { el: () => $('#agents-card'), title: 'เชื่อมต่อ Server (Agent)', text: () => (can('agents') ? 'เพิ่ม server ลูกค้าที่นี่: สร้าง API key ของลูกค้า → ดาวน์โหลด agent → ดับเบิลคลิกบน server · ตารางบอกว่าเครื่องไหนออนไลน์อยู่' : 'server ที่ส่งข้อมูลเข้ามา และเครื่องไหนขาดการติดต่อ') },
+  { el: () => $('#user-menu'), title: 'บัญชีของคุณ', text: 'เปลี่ยนรหัสผ่านและออกจากระบบ' },
+  { el: () => $('#tour-open'), title: 'ดูทัวร์นี้อีกครั้ง', text: 'กดปุ่มนี้ได้ทุกเมื่อ' },
+];
+let tour = null; // { steps, i, back: element ที่ focus อยู่ก่อนเปิด }
+const tourKey = () => `sentinel-tour-${state.me?.username || ''}`;
+
+function startTour() {
+  const steps = TOUR.filter((s) => {
+    const el = s.el();
+    return el && el.getClientRects().length > 0;
+  });
+  if (!steps.length || document.body.classList.contains('locked')) return;
+  closeDrawer();
+  if (!$('#notif').hidden) toggleNotif(false);
+  tour = { steps, i: 0, back: document.activeElement };
+  $('#tour').hidden = false;
+  showTourStep();
+  requestAnimationFrame(placeTour);
+}
+
+function endTour() {
+  if (!tour) return;
+  const { back } = tour;
+  tour = null;
+  $('#tour').hidden = true;
+  storage(() => localStorage.setItem(tourKey(), '1'));
+  back?.focus?.({ preventScroll: true });
+}
+
+function showTourStep() {
+  const { steps, i } = tour;
+  const s = steps[i];
+  const el = s.el();
+  $('#tour-n').textContent = `${i + 1} / ${steps.length}`;
+  $('#tour-new').hidden = !s.fresh;
+  $('#tour-title').textContent = s.title;
+  $('#tour-text').textContent = typeof s.text === 'function' ? s.text() : s.text;
+  $('[data-tour="back"]').style.visibility = i ? '' : 'hidden';
+  $('#tour-next').textContent = i === steps.length - 1 ? 'เสร็จแล้ว' : 'ถัดไป →';
+  const top = $('header.top');
+  if (top.contains(el)) window.scrollTo(0, 0);
+  else window.scrollTo(0, window.scrollY + el.getBoundingClientRect().top - top.getBoundingClientRect().height - 16);
+  $('#tour-next').focus({ preventScroll: true });
+}
+
+// ตามตำแหน่งทุกเฟรม เพราะการ์ดด้านบนอาจโหลดข้อมูลเสร็จแล้วดันหน้าให้เลื่อน
+function placeTour() {
+  if (!tour) return;
+  const r = tour.steps[tour.i].el().getBoundingClientRect();
+  const vw = document.documentElement.clientWidth;
+  const vh = window.innerHeight;
+  const gap = 6;
+  const a = { l: Math.max(r.left - gap, 2), t: Math.max(r.top - gap, 2), r: Math.min(r.right + gap, vw - 2), b: Math.min(r.bottom + gap, vh - 2) };
+  const hole = $('#tour-hole').style;
+  hole.left = `${a.l}px`;
+  hole.top = `${a.t}px`;
+  hole.width = `${Math.max(a.r - a.l, 0)}px`;
+  hole.height = `${Math.max(a.b - a.t, 0)}px`;
+  const box = $('#tour-box');
+  const { width: w, height: h } = box.getBoundingClientRect();
+  // ใต้จุดที่ชี้ -> เหนือ -> ไม่พอทั้งคู่ (การ์ดสูงกว่าจอ) วางทับมุมล่างขวา
+  const y = a.b + 12 + h <= vh - 8 ? a.b + 12 : a.t - 12 - h >= 8 ? a.t - 12 - h : vh - h - 16;
+  const x = y === vh - h - 16 ? a.r - w - 16 : a.l;
+  box.style.left = `${Math.min(Math.max(x, 12), Math.max(vw - w - 12, 12))}px`;
+  box.style.top = `${Math.max(y, 8)}px`;
+  requestAnimationFrame(placeTour);
+}
+
+function moveTour(d) {
+  if (!tour) return;
+  const i = tour.i + d;
+  if (i < 0) return;
+  if (i >= tour.steps.length) return endTour();
+  tour.i = i;
+  showTourStep();
+}
+
+$('#tour').addEventListener('click', (e) => {
+  const a = e.target.closest('[data-tour]')?.dataset.tour;
+  if (a === 'end') endTour();
+  else if (a) moveTour(a === 'next' ? 1 : -1);
+});
+$('#tour-open').addEventListener('click', startTour);
+document.addEventListener('keydown', (e) => {
+  if (!tour) return;
+  if (e.key === 'Escape') endTour();
+  else if (e.key === 'ArrowRight') moveTour(1);
+  else if (e.key === 'ArrowLeft') moveTour(-1);
+  else if (e.key === 'Tab') {
+    // ให้ Tab วนอยู่ในกล่อง ไม่หลุดไปปุ่มด้านหลังที่มองไม่เห็น
+    const f = [...$('#tour-box').querySelectorAll('button')].filter((b) => b.style.visibility !== 'hidden');
+    const at = f.indexOf(document.activeElement);
+    e.preventDefault();
+    f[(at + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus();
+  }
 });
 
 /* ---------- boot ---------- */
@@ -2487,7 +2617,9 @@ async function boot() {
   loadVulns();
   loadSession().catch(() => {});
   connect();
-  showWhatsNew(true).catch(() => {});
+  // เพิ่งอัปเดต -> "มีอะไรใหม่" (มีปุ่มไปทัวร์ต่อ) · ใช้ครั้งแรก -> เริ่มทัวร์เลย ครั้งเดียวต่อผู้ใช้
+  await showWhatsNew(true).catch(() => {});
+  if (!$('#whatsnew').open && !storage(() => localStorage.getItem(tourKey())) && !storage(() => localStorage.getItem(whatsNewKey()))) startTour();
   setInterval(() => collector?.agents.length && renderCollector(), 30_000); // อัปเดต "ติดต่อล่าสุด"
   setInterval(() => api('/api/info').then((i) => ((state.info = i), renderInfo())).catch(() => {}), 30_000);
   setInterval(() => renderFeed(), 60_000);

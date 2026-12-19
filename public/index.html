@@ -37,6 +37,7 @@
     </div>
     <button class="icon-btn" id="sound" title="เสียงแจ้งเตือน" aria-pressed="false">🔇</button>
     <button class="icon-btn" id="theme" title="สลับธีม">◐</button>
+    <button class="icon-btn" id="tour-open" title="พาดูทีละจุด ว่าอะไรทำอะไร" aria-label="พาดูทีละจุด">?</button>
     <div class="user-menu" id="user-menu" hidden>
       <button class="btn small" id="me-btn" aria-expanded="false" aria-controls="me-panel"><span id="me-name"></span> <span class="chip" id="me-role"></span></button>
       <div class="me-panel" id="me-panel" hidden>
@@ -260,8 +261,19 @@
   <dialog class="whatsnew" id="whatsnew" aria-labelledby="wn-title">
     <h2 id="wn-title"></h2>
     <ul id="wn-list"></ul>
-    <form method="dialog"><a class="hint" id="wn-more" target="_blank" rel="noopener noreferrer">ดูรายการทั้งหมด</a><button class="btn primary" autofocus>เข้าใจแล้ว</button></form>
+    <form method="dialog"><a class="hint" id="wn-more" target="_blank" rel="noopener noreferrer">ดูรายการทั้งหมด</a><span class="spacer"></span><button class="btn" value="">ปิด</button><button class="btn primary" value="tour" autofocus>พาดูทีละจุด</button></form>
   </dialog>
+
+  <!-- ทัวร์แนะนำ: ไฮไลต์ทีละส่วนพร้อมคำอธิบาย -->
+  <div class="tour" id="tour" hidden>
+    <div class="tour-hole" id="tour-hole"></div>
+    <div class="tour-box" id="tour-box" role="dialog" aria-modal="true" aria-labelledby="tour-title" aria-describedby="tour-text">
+      <div class="tour-top"><span class="hint" id="tour-n"></span><span class="tour-new" id="tour-new" hidden>ใหม่</span><span class="spacer"></span><button type="button" class="link-btn" data-tour="end">ข้าม</button></div>
+      <h2 id="tour-title"></h2>
+      <p id="tour-text"></p>
+      <div class="tour-act"><button type="button" class="btn" data-tour="back">← ย้อนกลับ</button><button type="button" class="btn primary" data-tour="next" id="tour-next">ถัดไป →</button></div>
+    </div>
+  </div>
 
   <div class="tooltip" id="tip" role="tooltip" hidden></div>
   <div class="toasts" id="toasts" aria-live="polite"></div>
