@@ -64,6 +64,7 @@ const BY_TYPE = {
   xxe: ['T1190'],
   crlf: ['T1190'],
   deserialization: ['T1190'],
+  json_nesting: ['T1190', 'T1499.004'],
   nextjs_bypass: ['T1190'],
   exploit_probe: ['T1190'],
   open_redirect: ['T1189'],

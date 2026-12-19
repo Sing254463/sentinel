@@ -24,7 +24,7 @@
 
 **agent ไม่ได้แจกแยกในหน้า Release** — ดาวน์โหลดจากในตัว Sentinel (การ์ด "เชื่อมต่อ Server (Agent)" → ⬇ ดาวน์โหลด agent ที่ตั้งค่าแล้ว) ได้ไฟล์ที่ตั้งค่าที่อยู่ server และ key มาให้แล้ว
 
-ไม่มี dependency ภายนอก ต้องการแค่ **Node.js 22.13 ขึ้นไป** (ใช้ `node:sqlite` ที่มีในตัว)
+ไม่มี dependency ภายนอก ต้องการแค่ **Node.js 22.13 ขึ้นไป** ยกเว้น 26.0.0–26.15.0 ที่มีช่องโหว่ร้ายแรง (ใช้ `node:sqlite` ที่มีในตัว)
 
 ```
 ผู้ใช้/ผู้โจมตี ──► [Sentinel :8080] ──► แอปของคุณ (:3000)
@@ -519,6 +519,7 @@ fetch('http://127.0.0.1:9000/api/ingest', {
 | `src/logwatch.js` | อ่าน access log แบบเรียลไทม์ |
 | `src/dashboard.js` | API + สตรีมสด (SSE) + ingest + ตรวจสิทธิ์ตามบทบาท |
 | `src/auth.js` | โหมด server: ผู้ใช้, บทบาท (RBAC), session, จำกัดการเดารหัส, audit log |
+| `src/runtime-check.js` | ไม่ให้เปิดบน Node.js ที่มีช่องโหว่ CVE-2026-143945 |
 | `src/whatsnew.js` | หน้าต่าง "มีอะไรใหม่" หลังอัปเดต (แก้ `NOTES` ทุกครั้งที่ออกรุ่น) |
 | `src/apikeys.js` | API key แยกต่อลูกค้า (เก็บแค่ hash) + key กลาง |
 | `src/tls.js` | HTTPS (PEM / PFX, TLS 1.2 ขึ้นไป) ของแดชบอร์ดและ collector |

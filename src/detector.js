@@ -1,5 +1,7 @@
 // ตัววิเคราะห์คำขอ: จับรูปแบบการโจมตีด้วยกฎ (signature) ที่อ่านเข้าใจง่ายและเพิ่มเองได้
 
+import { config } from './config.js';
+
 export const SEV_RANK = { low: 1, medium: 2, high: 3, critical: 4 };
 export const SEV_SCORE = { low: 5, medium: 15, high: 35, critical: 60 };
 
@@ -113,6 +115,33 @@ export const RULES = [
 // กฎที่ดึงมาอัปเดตตอนรันไทม์ (จาก sigfeed.js) — ลายเซ็นตรวจจับของ CVE ใหม่ที่เพิ่งถูกโจมตีจริง
 // แยกจาก RULES ที่เขียนไว้ในโค้ด เพื่อให้เพิ่ม/เปลี่ยนได้โดยไม่ต้องแก้โปรแกรม
 let DYNAMIC_RULES = [];
+
+// JSON ที่ซ้อนลึกผิดปกติ — ใช้โจมตีตัวอ่าน JSON (CVE-2026-143945 ใน Node.js 26 หรือทำให้ stack เต็มจนโปรแกรมล่ม)
+// นับชั้นเองทีละไบต์โดยไม่เรียก JSON.parse และตรวจทั้งก้อน ไม่ใช่แค่ส่วนต้น เพราะผู้โจมตีเติมข้อมูลนำหน้าได้
+const JSON_DEPTH_RULE = { id: 'json-depth', type: 'json_nesting', severity: 'high', cves: ['CVE-2026-143945'] };
+
+/** จำนวนชั้นที่ลึกที่สุด (หยุดนับเมื่อเกิน limit) · 0 = ไม่ใช่ JSON */
+export function jsonDepth(body, limit, contentType = '') {
+  const b = Buffer.isBuffer(body) ? body : Buffer.from(String(body || ''));
+  let i = b.length > 2 && b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf ? 3 : 0; // BOM
+  while (i < b.length && b[i] <= 32) i++;
+  if (b[i] !== 0x5b && b[i] !== 0x7b && !/json/i.test(contentType)) return 0;
+  let depth = 0;
+  let max = 0;
+  let str = false;
+  for (; i < b.length; i++) {
+    const c = b[i];
+    if (str) {
+      if (c === 0x5c) i++; // \ ข้ามตัวถัดไป
+      else if (c === 0x22) str = false;
+    } else if (c === 0x22) str = true;
+    else if (c === 0x5b || c === 0x7b) {
+      if (++depth > max) max = depth;
+      if (max > limit) return max;
+    } else if ((c === 0x5d || c === 0x7d) && depth) depth--;
+  }
+  return max;
+}
 export function setDynamicRules(rules) {
   DYNAMIC_RULES = (rules || []).filter((r) => r && r.id && r.re instanceof RegExp);
   rebuildRuleCves();
@@ -122,7 +151,7 @@ export const dynamicRuleCount = () => DYNAMIC_RULES.length;
 // กฎ -> CVE ที่การโจมตีแบบนั้นพยายามใช้ (เทียบกับรายการ CISA KEV ใน kev.js)
 let RULE_CVES = new Map();
 function rebuildRuleCves() {
-  RULE_CVES = new Map([...RULES, ...DYNAMIC_RULES].filter((r) => r.cves?.length).map((r) => [r.id, r.cves]));
+  RULE_CVES = new Map([...RULES, JSON_DEPTH_RULE, ...DYNAMIC_RULES].filter((r) => r.cves?.length).map((r) => [r.id, r.cves]));
 }
 rebuildRuleCves();
 export function cvesForRules(rules) {
@@ -187,7 +216,7 @@ function externalReferer(h) {
 
 /**
  * ตรวจคำขอหนึ่งรายการ
- * @param {{method?:string, path?:string, query?:string, body?:string, headers?:object}} req
+ * @param {{method?:string, path?:string, query?:string, body?:string, rawBody?:Buffer, headers?:object}} req (rawBody = เนื้อหาเต็มก่อนถูกตัด)
  * @returns {null | {type, severity, score, rules, evidence}}
  */
 export function inspect(req) {
@@ -218,6 +247,12 @@ export function inspect(req) {
         break;
       }
     }
+  }
+
+  const maxDepth = Number(config.sensor.maxJsonDepth) || 0;
+  if (maxDepth > 0 && jsonDepth(req.rawBody ?? req.body, maxDepth, String(h['content-type'] || '')) > maxDepth) {
+    const { id, type, severity } = JSON_DEPTH_RULE;
+    findings.push({ rule: id, type, severity, target: 'body', evidence: `JSON ซ้อนกันเกิน ${maxDepth} ชั้น — ${fields.body.slice(0, 80)}…` });
   }
 
   // โทเคนล่อ (canary) ที่เราปล่อยไว้ในกับดัก ถูกนำกลับมาใช้ = ผู้บุกรุกตัวจริงแน่นอน

@@ -13,6 +13,7 @@ import { startExploit } from './exploit.js';
 import { serverMode, ensureAdmin, pruneAuth } from './auth.js';
 import { dashboardTls } from './tls.js';
 import { recordVersion } from './whatsnew.js';
+import { unsafeRuntime } from './runtime-check.js';
 
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1']);
 
@@ -42,6 +43,15 @@ function keepNinetyDays() {
   setMeta('retention90', '1');
 }
 
+/** เพิ่ม Node.js ในซอฟต์แวร์ที่เฝ้าข่าวช่องโหว่ ให้เครื่องที่ติดตั้งก่อน v0.6.1 ครั้งเดียว (Sentinel เองก็ทำงานบน Node.js) — ลบออกเองภายหลังได้ ไม่ถูกเพิ่มกลับ */
+function watchNodejs() {
+  if (getMeta('watch_nodejs')) return;
+  const words = config.vulnFeed.watch || [];
+  // ลบออกจนว่าง = ตั้งใจไม่เฝ้า
+  if (words.length && !words.some((w) => /^node(\.?js)?$/i.test(String(w).trim()))) updateConfig(['vulnFeed', 'watch'], [...words, 'Node.js']);
+  setMeta('watch_nodejs', '1');
+}
+
 function listening(server, name, port) {
   return new Promise((resolve, reject) => {
     server.once('listening', resolve);
@@ -53,6 +63,9 @@ function listening(server, name, port) {
 }
 
 export async function startSentinel() {
+  const unsafe = unsafeRuntime();
+  if (unsafe) throw new Error(unsafe);
+
   // API key ยังเป็นค่าตัวอย่าง -> สุ่มให้ใหม่ (ใช้ยืนยันตัวตนของ agent และแอปที่ส่งข้อมูลเข้ามา)
   if (!config.ingest.apiKey || config.ingest.apiKey.startsWith('change-me')) {
     updateConfig(['ingest', 'apiKey'], crypto.randomBytes(24).toString('base64url'));
@@ -93,6 +106,7 @@ export async function startSentinel() {
   }
 
   startLogWatch();
+  watchNodejs(); // ก่อนโหลดข่าวช่องโหว่รอบแรก
   startKevUpdates(); // ทำงานเบื้องหลัง ไม่รอ — ออฟไลน์ก็เปิดระบบได้ปกติ
   startVulnFeed(); // ข่าวช่องโหว่ใหม่ (NVD / KEV / GitHub / RSS) + ดึงลายเซ็นตรวจจับมาอัปเดตตัวตรวจจับ — เบื้องหลังเช่นกัน
   startExploit(); // ตรวจหา nuclei ไว้ล่วงหน้า (เฉพาะเมื่อเปิด exploit.enabled)

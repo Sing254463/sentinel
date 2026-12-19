@@ -8,7 +8,7 @@
  server ลูกค้า C  ─ agent ─┘                                                              (เบราว์เซอร์ + login)
 ```
 
-ในคู่มือนี้ใช้ชื่อตัวอย่าง `sentinel.example.com` และรุ่น `0.6.0` ให้เปลี่ยนเป็นของคุณ
+ในคู่มือนี้ใช้ชื่อตัวอย่าง `sentinel.example.com` และรุ่น `0.6.1` ให้เปลี่ยนเป็นของคุณ
 
 - [1. เตรียมก่อนติดตั้ง](#1-เตรียมก่อนติดตั้ง)
 - [2. ติดตั้งบน server กลาง](#2-ติดตั้งบน-server-กลาง)
@@ -26,7 +26,7 @@
 | ต้องมี | รายละเอียด |
 |---|---|
 | server กลาง | Windows Server หรือ Windows 10 ขึ้นไป เปิดตลอดเวลา |
-| Node.js 22.13 ขึ้นไป | ดาวน์โหลดรุ่น LTS จาก [nodejs.org](https://nodejs.org) ติดตั้งแบบกด Next ไปเรื่อย ๆ · เช็กด้วย `node -v` |
+| Node.js 22.13 ขึ้นไป (**ห้ามใช้ 26.0.0–26.15.0** มีช่องโหว่ร้ายแรง) | ดาวน์โหลดรุ่น LTS ล่าสุด จาก [nodejs.org](https://nodejs.org) ติดตั้งแบบกด Next ไปเรื่อย ๆ · เช็กด้วย `node -v` |
 | ชื่อโดเมน | ชี้มาที่ IP ของ server กลาง เช่น `sentinel.example.com` |
 | ใบรับรอง HTTPS | ของโดเมนนั้น ออกโดย CA ที่เครื่องลูกค้าเชื่อถือ (เช่น Let's Encrypt) เป็นไฟล์ `.pfx` หรือ `.pem` |
 | เปิดพอร์ตที่ firewall ของเครือข่าย / cloud | **9000** = แดชบอร์ด (ควรเปิดเฉพาะ IP ของบริษัท) · **9100** = รับข้อมูลจาก agent (เปิดให้ IP ของ server ลูกค้า) |
@@ -35,13 +35,13 @@ Windows Firewall บน server กลาง ตัวติดตั้งเป
 
 ## 2. ติดตั้งบน server กลาง
 
-**2.1** ดาวน์โหลด `Sentinel-Web-0.6.0.zip` จากหน้า [Releases](https://github.com/Sing254463/sentinel/releases)
+**2.1** ดาวน์โหลด `Sentinel-Web-0.6.1.zip` จากหน้า [Releases](https://github.com/Sing254463/sentinel/releases)
 
 **2.2** เปิด **PowerShell แบบ Run as administrator** แล้วแตก zip ไปไว้ที่ `C:\Sentinel` (ใช้ชื่อโฟลเดอร์ที่ไม่มีเลขรุ่น จะอัปเดตง่าย):
 
 ```powershell
-Expand-Archive "$env:USERPROFILE\Downloads\Sentinel-Web-0.6.0.zip" C:\
-Rename-Item C:\Sentinel-Web-0.6.0 Sentinel
+Expand-Archive "$env:USERPROFILE\Downloads\Sentinel-Web-0.6.1.zip" C:\
+Rename-Item C:\Sentinel-Web-0.6.1 Sentinel
 cd C:\Sentinel
 ```
 
@@ -141,11 +141,13 @@ First login (you must change this password right away):
 
 ใน PowerShell แบบ Administrator — แก้ `$app` ให้ตรงกับโฟลเดอร์ที่ติดตั้งอยู่ (เช่น รุ่นก่อนอาจอยู่ที่ `C:\Sentinel\Sentinel-Web-0.5.1`):
 
+**เช็ก `node -v` ก่อน** ถ้าเป็น 26.0.0–26.15.0 ให้รัน `Stop-ScheduledTask 'Sentinel Server'` แล้วติดตั้ง Node.js LTS ล่าสุดจาก [nodejs.org](https://nodejs.org) ทับ เพราะ Sentinel รุ่นนี้ไม่เปิดทำงานบนรุ่นที่มีช่องโหว่
+
 ```powershell
 $app = 'C:\Sentinel'
 Stop-ScheduledTask 'Sentinel Server'
-Expand-Archive "$env:USERPROFILE\Downloads\Sentinel-Web-0.6.0.zip" C:\sentinel-new
-robocopy C:\sentinel-new\Sentinel-Web-0.6.0 $app /E
+Expand-Archive "$env:USERPROFILE\Downloads\Sentinel-Web-0.6.1.zip" C:\sentinel-new
+robocopy C:\sentinel-new\Sentinel-Web-0.6.1 $app /E
 cd $app
 ```
 
@@ -181,6 +183,7 @@ powershell -ExecutionPolicy Bypass -File .\server\install-server.ps1 -Uninstall
 |---|---|
 | เปิดแดชบอร์ดไม่ได้ | ดู log ที่ `C:\Sentinel\data\sentinel.log` · เช็กว่าเปิดพอร์ต 9000 ที่ firewall ของเครือข่าย/cloud แล้ว |
 | เบราว์เซอร์เตือนใบรับรอง | เปิดด้วยชื่อโดเมนที่ตรงกับใบรับรอง ไม่ใช่ IP หรือชื่อเครื่อง |
+| ขึ้นว่า Node.js มีช่องโหว่ `CVE-2026-143945` | ติดตั้ง Node.js LTS ล่าสุด (26.15.1 ขึ้นไป) ทับของเดิม แล้วรันคำสั่งติดตั้งซ้ำ ข้อมูลไม่หาย |
 | ติดตั้งแล้วขึ้น `Node.js not found` | ติดตั้ง Node.js แล้ว**เปิดหน้าต่าง PowerShell ใหม่** |
 | ลืมรหัส admin | ใน PowerShell แบบ Administrator: `cd C:\Sentinel` แล้ว `npm run user -- reset admin` |
 | ใบรับรองหมดอายุ / เปลี่ยนใหม่ | รันคำสั่งติดตั้งในข้อ 2.3 ซ้ำด้วยไฟล์ใหม่ |

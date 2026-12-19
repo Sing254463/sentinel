@@ -181,7 +181,7 @@ async function handle(req, res, o) {
   }
 
   // 3) ตรวจรูปแบบการโจมตี
-  const found = inspect({ path: info.path, query: info.query, body: bodyText, headers: req.headers });
+  const found = inspect({ path: info.path, query: info.query, body: bodyText, rawBody: body, headers: req.headers });
   if (found && opt(o, 'mode') === 'block' && SEV_RANK[found.severity] >= SEV_RANK[config.sensor.blockSeverity]) {
     const ev = record({ ...info, ...found, body: bodyText, action: 'blocked', status: 403 });
     return send(res, 403, 'text/html', BLOCK_PAGE(ev.id));

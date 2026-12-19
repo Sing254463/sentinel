@@ -19,6 +19,7 @@ const DEFAULTS = {
     preserveHost: true,
     maxBodyBytes: 10 * 1024 * 1024,
     inspectBodyBytes: 64 * 1024,
+    maxJsonDepth: 100, // JSON ที่ซ้อนลึกเกินนี้ = น่าสงสัย (ข้อมูลจริงแทบไม่เกิน 20–50 ชั้น) · 0 = ไม่ตรวจ
     upstreamTimeoutMs: 30000,
   },
   dashboard: { host: '127.0.0.1', port: 9000, token: '' },
@@ -71,7 +72,7 @@ const DEFAULTS = {
     enabled: true,
     refreshHours: 3,
     days: 14,
-    watch: ['IIS', 'HTTP.sys', 'ASP.NET', '.NET Framework', 'Next.js'],
+    watch: ['IIS', 'HTTP.sys', 'ASP.NET', '.NET Framework', 'Next.js', 'Node.js'],
     alert: true,
     nvdApiKey: '',
     githubToken: '',

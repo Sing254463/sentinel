@@ -2,7 +2,7 @@
   ติดตั้ง Sentinel เวอร์ชัน Web บน server กลางของบริษัท (Windows Server / Windows 10+)
   ให้ทีม IT/Dev หลายคนเข้าดูผ่านเบราว์เซอร์ และให้ agent บน server ลูกค้าส่งข้อมูลมาที่นี่
 
-  ต้องมี: Node.js 22.13 ขึ้นไป (https://nodejs.org — เลือกรุ่น LTS) และใบรับรอง HTTPS ของชื่อโดเมน server นี้
+  ต้องมี: Node.js 22.13 ขึ้นไป ยกเว้น 26.0.0-26.15.0 (https://nodejs.org — เลือกรุ่น LTS ล่าสุด) และใบรับรอง HTTPS ของชื่อโดเมน server นี้
 
   รันใน PowerShell แบบ Administrator จากโฟลเดอร์ที่แตก zip ไว้ (แนะนำ C:\Sentinel):
     # ใบรับรอง .pfx (export จาก IIS / Windows ได้)
@@ -53,8 +53,12 @@ if ($Uninstall) {
 $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
 if (-not $nodeCmd) { Fail 'Node.js not found. Install Node.js 22.13+ (LTS) from https://nodejs.org then open a NEW PowerShell window and run this again.' }
 $Node = $nodeCmd.Source
-$nodeVer = [version]((& $Node -v).TrimStart('v'))
+$nodeRaw = (& $Node -v).TrimStart('v')
+if ($nodeRaw -like '*-*') { Fail "Node.js $nodeRaw is a preview build. Install the LTS version from https://nodejs.org and run this again." }
+$nodeVer = [version]$nodeRaw
 if ($nodeVer -lt [version]'22.13.0') { Fail "Node.js $nodeVer is too old - Sentinel needs 22.13 or newer (LTS from https://nodejs.org)." }
+# CVE-2026-143945: JSON.parse ของ Node.js 26.0.0-26.15.0 ถูกเจาะได้โดยไม่ต้อง login
+if ($nodeVer -ge [version]'26.0.0' -and $nodeVer -lt [version]'26.15.1') { Fail "Node.js $nodeVer has a critical security hole (CVE-2026-143945). Install Node.js 26.15.1 or newer (LTS) from https://nodejs.org then run this again. Your data is not affected." }
 Write-Host "Node.js $nodeVer : $Node"
 
 # ---- config (ตรวจใบรับรองให้ด้วย) ----

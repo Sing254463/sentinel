@@ -76,7 +76,7 @@
     "enabled": true,
     "refreshHours": 3,
     "days": 14,
-    "watch": ["IIS", "HTTP.sys", "ASP.NET", ".NET Framework", "Next.js"],
+    "watch": ["IIS", "HTTP.sys", "ASP.NET", ".NET Framework", "Next.js", "Node.js"],
     "alert": true,
     "nvdApiKey": "",
     "githubToken": "",

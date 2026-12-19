@@ -23,10 +23,10 @@ const AGENT_TYPES = new Set([
   'win_ps_suspicious',
 ]);
 // การโจมตีเว็บที่อาจนำไปสู่การวางไฟล์บน server
-const ATTACK_TYPES = ['sqli', 'nosqli', 'cmd_injection', 'rce', 'log4shell', 'ssti', 'deserialization', 'exploit_probe', 'path_traversal', 'powershell', 'xxe', 'ssrf', 'nextjs_bypass'];
+const ATTACK_TYPES = ['sqli', 'nosqli', 'cmd_injection', 'rce', 'log4shell', 'ssti', 'deserialization', 'json_nesting', 'exploit_probe', 'path_traversal', 'powershell', 'xxe', 'ssrf', 'nextjs_bypass'];
 // การโจมตีที่รันโค้ดได้โดยตรง — ใช้กับไฟล์ใหม่ที่ยังไม่มีสัญญาณอื่น (เว็บที่เปิดสู่อินเทอร์เน็ตโดนสแกนทั้งวัน
 // ถ้าเชื่อมกับการโจมตีทุกแบบ ไฟล์ที่ทีม deploy เองจะถูกแจ้งว่า "ถูกเจาะ" ตลอด)
-const RCE_TYPES = ['cmd_injection', 'rce', 'log4shell', 'ssti', 'deserialization', 'powershell', 'nextjs_bypass', 'exploit_probe'];
+const RCE_TYPES = ['cmd_injection', 'rce', 'log4shell', 'ssti', 'deserialization', 'json_nesting', 'powershell', 'nextjs_bypass', 'exploit_probe'];
 const CHAIN_WINDOW = 30 * 60_000;
 const WATCH_FOR = 7 * 24 * 3600_000; // เฝ้าการเรียกไฟล์ที่สงสัยนาน 7 วัน
 const MAX_WATCH = 500;

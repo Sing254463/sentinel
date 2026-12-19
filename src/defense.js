@@ -166,6 +166,17 @@ export const DEFENSE = {
       'https://nvd.nist.gov/vuln/detail/CVE-2025-55182',
     ],
   },
+  json_nesting: {
+    label: 'JSON ซ้อนลึกผิดปกติ',
+    what: 'ส่ง JSON ที่ซ้อนกันหลายร้อยชั้นเพื่อโจมตีตัวอ่าน JSON ของ server — รวมถึงช่องโหว่ JSON.parse ของ Node.js 26 (CVE-2026-143945) ซึ่งใช้ try/catch กันไม่ได้',
+    impact: 'ทำให้เว็บล่ม และใน Node.js 26.0.0–26.15.0 อาจรันโค้ดบน server ได้โดยไม่ต้อง login',
+    defend: [
+      'เช็กด้วย node -v ถ้าเป็น 26.0.0–26.15.0 ให้อัปเดตเป็น 26.15.1 ขึ้นไปทันที แล้วเริ่มเว็บใหม่ — เป็นวิธีแก้เดียว (22.x และ 24.x ไม่โดน CVE นี้)',
+      'จำกัดขนาดเนื้อหาคำขอให้เท่าที่ใช้จริง เช่น express.json({ limit: "100kb" })',
+      'ถ้าเว็บใช้ JSON ซ้อนลึกจริง เพิ่ม sensor.maxJsonDepth ใน config.json',
+    ],
+    refs: ['https://nodejs.org/en/blog/vulnerability/december-2026-json-parse-vulnerability', 'https://nvd.nist.gov/vuln/detail/CVE-2026-143945'],
+  },
   xxe: {
     label: 'XML External Entity (XXE)',
     what: 'ส่ง XML ที่มี entity อ้างถึงไฟล์หรือ URL ภายนอก เพื่อให้ตัวอ่าน XML ของ server ไปอ่านไฟล์ลับมาให้',
